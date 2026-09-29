@@ -18,7 +18,6 @@
 		"format": "biome format --write ./src",
 		"lint": "biome check --write ./src",
 		"prebuild": "node bundle_icons.cjs",
-		"preinstall": "npx only-allow pnpm",
 		"icons": "node scripts/generate-icons.js",
 		"lqips": "npx tsx scripts/generate-lqips.ts"
 	},
