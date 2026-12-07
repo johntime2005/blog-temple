@@ -75,15 +75,19 @@ const style = Astro.props.style;
   // 使公告栏函数全局可用
   window.closeAnnouncement = closeAnnouncement;
 
-  // 动态加载 KV 中的公告覆盖
+  // 动态加载 KV 中的公告覆盖。
+  // Swup 每次换页都会重新执行本脚本：请求只在整页加载时发一次，之后复用结果，
+  // 只把覆盖重新应用到当前 DOM（挂件放在换页容器里时，新页面上的是构建时的静态内容）
+  window.__fireflyAnnouncementOverride ??= fetch("/api/config/announcement", {
+    headers: { Accept: "application/json" },
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .catch(() => null);
+
   (async function loadDynamicAnnouncement() {
     try {
-      const res = await fetch("/api/config/announcement", {
-        headers: { Accept: "application/json" },
-      });
-      if (!res.ok) return;
-      const json = await res.json();
-      if (!json.data || json.source === "default") return;
+      const json = await window.__fireflyAnnouncementOverride;
+      if (!json?.data || json.source === "default") return;
 
       const data = json.data;
 

@@ -3,10 +3,6 @@
  *
  * API 端点：POST /api/verify-password
  *
- * ⚠️ 这是生产环境实际生效的实现。
- * src/pages/api/verify-password.ts 是 Astro SSR 版本，本站以 Cloudflare Pages +
- * functions/ 方式部署，Astro 的 SSR 路由不会被执行，两边逻辑必须保持一致。
- *
  * 请求体：
  * {
  *   "encryptionId": "文章的加密 ID（KV 中密码哈希的索引）",
@@ -20,7 +16,17 @@
  *   "token": "解密密钥，或 share: 前缀的会话令牌",
  *   "isSession": false
  * }
+ *
+ * 同一 IP 15 分钟内输错 20 次后返回 429（见 _lib/rate-limit.ts）。
  */
+
+import {
+	checkRateLimit,
+	clearFailures,
+	POST_PASSWORD_LIMIT,
+	recordFailure,
+	tooManyAttempts,
+} from "../_lib/rate-limit";
 
 interface Env {
 	/** Cloudflare KV 命名空间 */
@@ -97,6 +103,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 		return json({ success: false, message: "Method not allowed" }, 405);
 	}
 
+	const limit = await checkRateLimit(context.request, POST_PASSWORD_LIMIT);
+	if (limit.limited) {
+		return tooManyAttempts(limit);
+	}
+
 	try {
 		const body = (await context.request.json()) as VerifyPasswordRequest;
 		const { encryptionId, password } = body;
@@ -141,6 +152,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 			const expired = shareData.expiresAt && Date.now() > shareData.expiresAt;
 
 			if (matchesPost && !expired) {
+				await clearFailures(context.request, POST_PASSWORD_LIMIT);
 				// 分享密码本身即会话令牌，真正的密钥由 /api/auth/key 再次校验后下发
 				return json(
 					{ success: true, token: `share:${password}`, isSession: true },
@@ -153,13 +165,18 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 		// 2. 静态密码：比对 KV 中存储的 SHA-256 哈希
 		const storedHash = await kv.get(`post:${encryptionId}:password`);
 		if (!storedHash) {
+			// 上面已经按分享口令查过一次，这里也要计数，
+			// 否则随便填一个 encryptionId 就能无限次猜分享口令
+			await recordFailure(context.request, POST_PASSWORD_LIMIT);
 			return json({ success: false, message: "未找到加密配置" }, 404);
 		}
 
 		const passwordHash = await sha256Hex(password);
 		if (!timingSafeEqual(passwordHash, storedHash)) {
+			await recordFailure(context.request, POST_PASSWORD_LIMIT);
 			return json({ success: false, message: "密码错误" }, 401);
 		}
+		await clearFailures(context.request, POST_PASSWORD_LIMIT);
 
 		// 3. 密码正确，下发真正的解密密钥。
 		// 注意用 postSlug（entry.id）派生，与构建时保持一致。

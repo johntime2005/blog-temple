@@ -177,6 +177,11 @@ const sidebarPosition = sidebarLayoutConfig.position;
 
   // 设置自动关闭功能
   function setupAutoClose() {
+    // initFloatingTOC 每次换页都会调用，这里的监听和 history 包装只能装一次：
+    // 否则监听越叠越多，pushState / replaceState 也会被一层层重复包装
+    if (window.__fireflyTocAutoCloseBound) return;
+    window.__fireflyTocAutoCloseBound = true;
+
     // 监听页面卸载和隐藏
     window.addEventListener("beforeunload", closeTOC);
     window.addEventListener("pagehide", closeTOC);
@@ -297,7 +302,8 @@ const sidebarPosition = sidebarLayoutConfig.position;
 
       // 设置点击事件 - 标记为 TOC 内部导航
       const tocContent = document.getElementById("floating-toc-content");
-      if (tocContent) {
+      if (tocContent && !tocContent.dataset.tocClickBound) {
+        tocContent.dataset.tocClickBound = "true";
         tocContent.addEventListener("click", (e) => {
           const target = e.target as Element | null;
           const anchor = target?.closest('a[href^="#"]');

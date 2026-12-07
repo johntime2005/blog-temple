@@ -33,7 +33,7 @@ johntime 的个人博客，基于 Firefly 主题（源自 Fuwari）二次开发�
   - `src/constants/icons.ts`：由 `scripts/generate-icons.js` 生成（也可单独跑 `pnpm icons`）
   - `src/constants/lqips.json`：由 `scripts/generate-lqips.ts` 生成（也可单独跑 `pnpm lqips`）
 - 本地运行 Functions：先 `pnpm build`，再执行 `npx wrangler pages dev dist --kv POST_ENCRYPTION --binding KEY=VALUE …`，完整参数参考 `tests/auth.test.mjs`。
-- CI（`.github/workflows/`）在 Node 22/23 上跑三项检查：`biome ci ./src`、`pnpm astro check` 和 `pnpm astro build`（不是完整的 `pnpm build`）。push 到 main 后，CI 还会把文章备份到 KV，并同步公开模板仓库。
+- CI（`.github/workflows/`）在 Node 22/23 上跑四项检查：`biome ci ./src`、`pnpm astro check`、`pnpm test:unit` 和 `pnpm astro build`（不是完整的 `pnpm build`）。push 到 main 后，CI 还会把文章备份到 KV，并同步公开模板仓库。
 - Biome 和 `astro check` 都只覆盖 `src/`。`functions/` 有独立的 `functions/tsconfig.json`（strict + `@cloudflare/workers-types`），CI 不检查它。
 
 ### 测试
@@ -48,6 +48,7 @@ pnpm exec tsx --test --test-name-pattern="mirror" tests/oauth-proxy.test.mjs    
 
 - `tests/post-visibility.test.mjs`：文章可见性规则（`src/utils/post-visibility.ts`）。
 - `tests/oauth-proxy.test.mjs`：直接调用 functions 的处理函数，覆盖 CDN/反向代理和镜像站下的 OAuth 回跳。
+- `tests/cloudflare-pages.test.mjs`：构建后处理（Rocket Loader 豁免、CSP 来源推导），并用真实配置检查 `public/_headers`。
 
 必须通过 tsx 运行：functions 里用的是无扩展名的相对导入，直接 `node --test` 会报 `ERR_MODULE_NOT_FOUND`。
 
@@ -76,7 +77,10 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
   - **不要在根目录再放 `wrangler.json(c)`**：Wrangler 会优先读 JSON，以前因此出现过整站资源 404。
   - `scripts/flatten-pages-output.js` 是针对这类问题的兜底：如果产物是 `dist/client` 结构，就把它摊平回 `dist/`。
 - Functions 只绑定了一个 KV，叫 `POST_ENCRYPTION`（名字有误导性），所有运行时状态都存在里面：session、管理 token、文章密码哈希、分享令牌和配置覆盖。环境变量类型定义在 `functions/_lib/env.ts`。
-- 生产环境的 CSP 在 `public/_headers`。新增外部脚本、接口或样式的域名时，要同步加进白名单。dev 环境不应用这个文件，所以本地看不出问题。
+- 生产环境的 CSP 分两部分，dev 环境都不应用，本地看不出问题：
+  - `public/_headers` 只放与配置无关的固定来源（统计、CMS、CDN 等）。
+  - 随配置变化的域名（评论后端、番组 API、Meting、Umami 等）由 `src/integrations/csp.mjs` 在构建时从配置推导，合并进 `dist/_headers`。新功能要请求配置里的外部域名时，在这里补推导规则，不要往 `_headers` 里硬写。
+- 构建结束时 `src/integrations/cloudflare-pages.mjs` 还会给所有 `<script>` 加 `data-cfasync="false"`，让 Cloudflare Rocket Loader 跳过它们。Rocket Loader 会改写 script 的 type，导致 Swup 换页后脚本不再执行，主题脚本也被推迟（深色模式闪白）。
 
 ### 认证
 
@@ -92,6 +96,7 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
   - GitHub OAuth App 只注册了主站的回调地址。发起登录的域名先经 `ALLOWED_ORIGINS` 白名单校验，再随签名 state 传递，登录完成后跳回该域名。
   - 经 CDN 或反向代理访问时，请求 Host 可能是 `*.pages.dev`，但回调和回跳仍必须指向公开域名。`tests/oauth-proxy.test.mjs` 覆盖了这些情况。
 - 只有站长会在登录成功页拿到真实的 GitHub token，供 Sveltia CMS 使用。
+- 密码类接口按 IP 限制失败次数：`/api/admin/login`、`/api/auth/login` 是 15 分钟 10 次，`/api/verify-password` 和 `/api/auth/key` 的分享口令共用 15 分钟 20 次，超过后返回 429。计数存在 Cache API 而不是 KV（KV 写入有每日额度），只在单个数据中心内有效，见 `functions/_lib/rate-limit.ts`。
 
 ### 文章可见性与加密
 
@@ -154,6 +159,12 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
 
 - 根布局是 `src/layouts/Layout.astro`，主栅格布局是 `MainGridLayout.astro`（左侧栏 + 正文 + 右侧栏）。
 - 页面切换用 Swup，只替换 `astro.config.mjs` 中 `containers` 列出的容器（`#swup-container`、左右侧栏、浮动 TOC 等），其余 DOM 跨页面保留。每页都要重新初始化的脚本，必须注册到 `window.swup.hooks.on("content:replace", …)`，不能只在首次加载时执行一次，写法参考 `Layout.astro`。
+- 反过来，`@swup/scripts-plugin` 每次换页都会把**整个文档**里没有 `data-swup-ignore-script` 的脚本重新执行一遍，容器外的也不例外（带 `src` 的 module 脚本除外）。要注意四点：
+  - Cloudflare 在边缘注入的脚本也会被重跑，比如 body 末尾的机器人检测（JS Detections）脚本，每跑一次就多一个隐藏 iframe。这类脚本不在构建产物里，本地看不到，由 `src/utils/edge-scripts.ts` 在页面加载时打上 `data-swup-ignore-script`。发现新的边缘注入脚本时，把特征加进它的 `RUN_ONCE_MARKERS`。
+  - `define:vars` 会让 Astro 丢掉 script 上的其他属性，`data-swup-ignore-script` 也会被丢掉，加了不起作用。
+  - 脚本里往 `window`/`document` 注册监听、包装全局函数时，要用 `window.__firefly…` 之类的标记保证只做一次（参考 `BackToTop.astro`、`FloatingTOC.astro`），也不要在顶层把已有的全局状态重置掉。否则每换一页就多叠加一组，处理次数越来越多。
+  - Swup 4 只派发 `swup:content:replace`、`swup:page:view` 这类 `swup:<hook>` 事件，旧写法 `swup:contentReplaced` 永远不会触发。
+- 音乐播放器的视图逻辑在 `src/utils/music-player-view.ts`，整页只加载一份，按 `data-music-view` 初始化每个组件；`MusicPlayer.astro` 只负责模板。
 - Svelte 组件用 Svelte 5 runes（`$props()`、`$state`、`$derived`）。少数旧组件还在用 `export let`，新代码不要再用。
 - `src/components/` 根目录和子目录（`controls/`、`layout/`）里有几组同名组件。有的根目录副本已经没人引用，比如 `ArchivePanel.svelte`、`Search.svelte`、`LightDarkSwitch.svelte`、`PostPage.astro`；有的两份都在用，比如 `PostCard.astro`、`PostMeta.astro`。改之前先 grep 实际的 import 路径。
 - 界面文案走 i18n，步骤如下：

@@ -12,7 +12,7 @@ interface Props {
 const {
 	item,
 	loadImage = false,
-	subjectBaseUrl = "https://bangumi.one/subject/",
+	subjectBaseUrl = "https://bgm.tv/subject/",
 }: Props = $props();
 
 const STATUS_COLORS: Record<number, string> = {

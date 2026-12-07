@@ -25,8 +25,16 @@ import rehypeSlug from "rehype-slug";
 import remarkDirective from "remark-directive"; /* Handle directives */
 import remarkMath from "remark-math";
 import remarkSectionize from "remark-sectionize";
-import { expressiveCodeConfig, plantumlConfig, siteConfig } from "./src/config";
+import {
+	commentConfig,
+	expressiveCodeConfig,
+	musicPlayerConfig,
+	plantumlConfig,
+	siteConfig,
+} from "./src/config";
 import I18nKey from "./src/i18n/i18nKey";
+import { cloudflarePages } from "./src/integrations/cloudflare-pages.mjs";
+import { collectCspSources } from "./src/integrations/csp.mjs";
 import { i18n } from "./src/i18n/translation";
 import { GithubCardComponent } from "./src/plugins/rehype-component-github-card.mjs";
 import rehypeEmailProtection from "./src/plugins/rehype-email-protection.mjs";
@@ -259,6 +267,14 @@ export default defineConfig({
 			},
 		}),
 		mdx(),
+		// 构建后处理：让 Rocket Loader 跳过本站脚本、按配置补全 _headers 的 CSP
+		cloudflarePages({
+			cspSources: collectCspSources({
+				siteConfig,
+				commentConfig,
+				musicPlayerConfig,
+			}),
+		}),
 	],
 	markdown: {
 		remarkPlugins: [

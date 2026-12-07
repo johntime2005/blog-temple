@@ -211,6 +211,10 @@ function loadButtonScript() {
         };
     }
 
+    // 点击面板外部时关闭面板。Swup 每次换页都会重新执行本脚本，
+    // document 上的监听只注册一次，避免每次点击都重复跑很多遍
+    if (window.__fireflyNavPanelsBound) return;
+    window.__fireflyNavPanelsBound = true;
     document.addEventListener("click", function(event) {
         const panels = ["display-setting", "nav-menu-panel", "music-nav-panel", "theme-mode-panel"];
         const buttons = ["display-settings-switch", "nav-menu-switch", "music-player-switch", "scheme-switch"];
@@ -304,7 +308,6 @@ if (document.readyState === 'loading') {
 {
     import.meta.env.PROD && (
         <script is:inline data-swup-ignore-script define:vars={{ scriptUrl: url('/pagefind/pagefind.js') }}>
-            {/* 你的 loadPagefind 函数的完整内容放在这里 */}
             async function loadPagefind() {
                 try {
                     const response = await fetch(scriptUrl, { method: 'HEAD' });
@@ -329,10 +332,15 @@ if (document.readyState === 'loading') {
                 }
             }
 
-            if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', loadPagefind);
-            } else {
-                loadPagefind();
+            // define:vars 会让 Astro 丢掉 data-swup-ignore-script，换页后本脚本仍会被
+            // Swup 重新执行；用标记保证整个会话只加载一次，不再每次换页都发 HEAD 请求
+            if (!window.__fireflyPagefindRequested) {
+                window.__fireflyPagefindRequested = true;
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', loadPagefind);
+                } else {
+                    loadPagefind();
+                }
             }
         </script>
     )

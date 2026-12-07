@@ -609,8 +609,15 @@ const postUrlPrefix = url("/posts/");
       }
   }
   
-  // 页面加载时渲染日历
-  initCalendar();
+  // 页面加载时渲染日历。
+  // Swup 每次换页都会重新执行本脚本（define:vars 会丢掉上面的 data-swup-ignore-script）。
+  // 挂件在侧边栏固定部分时 DOM 跨页面保留，再初始化只会把正在翻看的月份跳回当月，所以跳过；
+  // 挂件在换页容器里时，新页面上是还没渲染过的新元素，照常初始化
+  const calendarGridEl = document.getElementById('calendar-grid');
+  if (!calendarGridEl || calendarGridEl.dataset.calendarReady !== 'true') {
+    if (calendarGridEl) calendarGridEl.dataset.calendarReady = 'true';
+    initCalendar();
+  }
 
   // 页面切换时重新渲染
   document.addEventListener("swup:contentReplaced", () => {

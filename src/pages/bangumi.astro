@@ -25,9 +25,9 @@ const buildTime = formatDateI18nWithTime(new Date());
 const bangumiConfig = {
 	username: siteConfig.bangumi?.userId, // 在这里配置你的Bangumi用户名
 	mode: (siteConfig.bangumi?.mode || "static") as "static" | "dynamic",
-	apiUrl: siteConfig.bangumi?.apiUrl || "https://api.bangumi.one",
+	apiUrl: siteConfig.bangumi?.apiUrl || "https://api.bgm.tv",
 	subjectBaseUrl:
-		siteConfig.bangumi?.subjectBaseUrl || "https://bangumi.one/subject/",
+		siteConfig.bangumi?.subjectBaseUrl || "https://bgm.tv/subject/",
 	categories: {
 		book: true,
 		anime: true,

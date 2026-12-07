@@ -140,34 +140,41 @@ const fontFamilyStyle = generateFontFamilyStyle();
 }
 
 <script>
-  // 字体加载优化和错误处理
-  if (document.fonts && typeof document.fonts.ready !== "undefined") {
-    document.fonts.ready
-      .then(() => {
-        console.log("All fonts have been loaded");
+  // Swup 每次换页都会重新执行本脚本（它在 <head> 里，换页时不会被替换）。
+  // 字体只在整页加载时加载一次，下面的通知和监控也只做一次，
+  // 否则每换一页就多一个 PerformanceObserver
+  if (!window.__fireflyFontManagerInit) {
+    window.__fireflyFontManagerInit = true;
 
-        // 触发自定义事件，通知字体加载完成
-        document.dispatchEvent(new CustomEvent("fontsLoaded"));
-      })
-      .catch((error: Error) => {
-        console.warn("Font loading failed:", error);
+    // 字体加载优化和错误处理
+    if (document.fonts && typeof document.fonts.ready !== "undefined") {
+      document.fonts.ready
+        .then(() => {
+          console.log("All fonts have been loaded");
+
+          // 触发自定义事件，通知字体加载完成
+          document.dispatchEvent(new CustomEvent("fontsLoaded"));
+        })
+        .catch((error: Error) => {
+          console.warn("Font loading failed:", error);
+        });
+    }
+
+    // 字体加载性能监控
+    if (typeof PerformanceObserver !== "undefined") {
+      const observer = new PerformanceObserver((list) => {
+        list.getEntries().forEach((entry) => {
+          if (entry.entryType === "resource") {
+            // console.log(`Font resource loaded: ${entry.name} (${entry.duration.toFixed(2)}ms)`);
+          }
+        });
       });
-  }
 
-  // 字体加载性能监控
-  if (typeof PerformanceObserver !== "undefined") {
-    const observer = new PerformanceObserver((list) => {
-      list.getEntries().forEach((entry) => {
-        if (entry.entryType === "resource") {
-          // console.log(`Font resource loaded: ${entry.name} (${entry.duration.toFixed(2)}ms)`);
-        }
-      });
-    });
-
-    try {
-      observer.observe({ entryTypes: ["resource"] });
-    } catch (e) {
-      // 浏览器不支持时静默失败
+      try {
+        observer.observe({ entryTypes: ["resource"] });
+      } catch (e) {
+        // 浏览器不支持时静默失败
+      }
     }
   }
 </script>

@@ -349,5 +349,9 @@ const remoteReferrerPolicy =
 	}
 
 	initCoverImages();
-	document.addEventListener('astro:page-load', initCoverImages);
+	// Swup 换页时会重新执行本脚本，监听只注册一次（initCoverImages 每次都查当前 DOM，不受影响）
+	if (!window.__fireflyCoverImageBound) {
+		window.__fireflyCoverImageBound = true;
+		document.addEventListener('astro:page-load', initCoverImages);
+	}
 </script>

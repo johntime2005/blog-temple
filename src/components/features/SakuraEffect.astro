@@ -319,9 +319,11 @@ const config = sakuraConfig;
 			}
 		}
 
-		// 创建全局樱花管理器实例
-		let globalSakuraManager = null;
-		window.sakuraManager = null;
+		// 创建全局樱花管理器实例。
+		// Swup 换页会重新执行本脚本，而初始化只做一次，这里必须沿用已有实例，
+		// 不能清空，否则换页后设置面板的樱花开关就找不到管理器了
+		let globalSakuraManager = window.sakuraManager || null;
+		window.sakuraManager = globalSakuraManager;
 
 		// 初始化樱花特效
 		function initSakura(config) {
@@ -363,16 +365,20 @@ const config = sakuraConfig;
 			}
 		})();
 
-		// 监听设置面板的樱花特效切换事件
-		window.addEventListener('sakuraToggle', function(e) {
-			var enabled = e.detail.enabled;
-			var mgr = window.sakuraManager;
-			if (!mgr) return;
-			if (enabled && !mgr.getIsRunning()) {
-				mgr.config.enable = true;
-				mgr.init();
-			} else if (!enabled && mgr.getIsRunning()) {
-				mgr.stop();
-			}
-		});
+		// 监听设置面板的樱花特效切换事件。
+		// Swup 每次换页都会重新执行本脚本，监听只注册一次，避免越叠越多
+		if (!window.__fireflySakuraToggleBound) {
+			window.__fireflySakuraToggleBound = true;
+			window.addEventListener('sakuraToggle', function(e) {
+				var enabled = e.detail.enabled;
+				var mgr = window.sakuraManager;
+				if (!mgr) return;
+				if (enabled && !mgr.getIsRunning()) {
+					mgr.config.enable = true;
+					mgr.init();
+				} else if (!enabled && mgr.getIsRunning()) {
+					mgr.stop();
+				}
+			});
+		}
 	</script>

@@ -20,6 +20,13 @@
 
 import type { Env } from "../../_lib/env";
 import {
+	checkRateLimit,
+	clearFailures,
+	POST_PASSWORD_LIMIT,
+	recordFailure,
+	tooManyAttempts,
+} from "../../_lib/rate-limit";
+import {
 	authenticate,
 	extractSessionToken,
 	hmacSha256Hex,
@@ -71,7 +78,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 		const kv = context.env.POST_ENCRYPTION;
 
 		// ── 路径一：分享令牌 ──────────────────────────────
+		// 与 /api/verify-password 共用文章密码的失败计数，防止逐个猜口令
 		if (token.startsWith("share:")) {
+			const limit = await checkRateLimit(context.request, POST_PASSWORD_LIMIT);
+			if (limit.limited) {
+				return tooManyAttempts(limit, { valid: false });
+			}
+
 			if (!kv) {
 				console.error("KV binding POST_ENCRYPTION missing");
 				return json({ valid: false, message: "服务端配置异常" }, 500);
@@ -80,6 +93,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 			const password = token.slice("share:".length);
 			const shareDataStr = await kv.get(`share:${password}`);
 			if (!shareDataStr) {
+				await recordFailure(context.request, POST_PASSWORD_LIMIT);
 				return json({ valid: false, message: "分享链接已失效" }, 403);
 			}
 
@@ -95,9 +109,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 			}
 
 			if (shareData.slug !== slug) {
+				await recordFailure(context.request, POST_PASSWORD_LIMIT);
 				return json({ valid: false, message: "该令牌不适用于本文章" }, 403);
 			}
 
+			await clearFailures(context.request, POST_PASSWORD_LIMIT);
 			return json({ valid: true, key: await deriveKey() }, 200);
 		}
 

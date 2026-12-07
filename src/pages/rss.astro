@@ -149,8 +149,9 @@ const recentPosts = posts.slice(0, 6);
             setTimeout(initRssCopy, 0);
         }
         
-        // 支持 Swup 客户端路由（如果存在）
-        if (typeof window !== 'undefined' && (window as any).swup) {
+        // 支持 Swup 客户端路由（如果存在）。每次进入本页都会重新执行本脚本，钩子只注册一次
+        if (typeof window !== 'undefined' && (window as any).swup && !window.__fireflyRssCopyHooked) {
+            window.__fireflyRssCopyHooked = true;
             (window as any).swup.hooks.on('content:replace', () => {
                 // 延迟执行以确保 DOM 已更新
                 setTimeout(initRssCopy, 100);

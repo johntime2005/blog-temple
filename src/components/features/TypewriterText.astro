@@ -166,15 +166,13 @@ const textData = Array.isArray(text) ? JSON.stringify(text) : text;
     runInitWithDelay();
   }
 
-  // 支持页面切换时重新初始化（兼容不同 swup 事件名）
-  document.addEventListener("swup:contentReplaced", runInitWithDelay);
-  document.addEventListener("swup:content:replace", runInitWithDelay);
-  document.addEventListener("swup:page:view", runInitWithDelay);
-
-  // swup hooks（若可用）
-  if (typeof window !== "undefined" && window.swup?.hooks) {
-    window.swup.hooks.on("content:replace", runInitWithDelay);
-    window.swup.hooks.on("page:view", runInitWithDelay);
+  // 换页后重新初始化。Swup 4 会把每个 hook 同时派发成 document 上的 swup:<hook> 事件。
+  // 本脚本位于 Swup 容器内，每次换页都会被重新执行，监听只注册一次，
+  // 否则每换一页就多叠加一组，初始化次数越来越多
+  if (!window.__fireflyTypewriterBound) {
+    window.__fireflyTypewriterBound = true;
+    document.addEventListener("swup:content:replace", runInitWithDelay);
+    document.addEventListener("swup:page:view", runInitWithDelay);
   }
 </script>
 

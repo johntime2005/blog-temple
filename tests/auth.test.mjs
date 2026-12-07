@@ -571,6 +571,42 @@ try {
 		assert.equal(res.status, 401);
 	});
 
+	// ── 暴力破解防护（functions/_lib/rate-limit.ts） ──
+	// 每个用例用文档保留网段里不同的 CF-Connecting-IP，计数互不影响
+	const adminLogin = (password, ip) =>
+		fetch(`${BASE}/api/admin/login`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+			body: JSON.stringify({ password }),
+		});
+
+	await test("ADMIN_PASSWORD 连续输错 10 次 → 429，正确密码也被拒，其他 IP 不受影响", async () => {
+		const ip = "203.0.113.10";
+		for (let i = 1; i <= 10; i++) {
+			const res = await adminLogin("wrong-pass", ip);
+			assert.equal(res.status, 401, `第 ${i} 次应为 401`);
+		}
+		const locked = await adminLogin("test-admin-pass", ip);
+		assert.equal(locked.status, 429);
+		assert.ok(
+			Number(locked.headers.get("retry-after")) > 0,
+			"缺少 Retry-After",
+		);
+
+		const other = await adminLogin("test-admin-pass", "203.0.113.11");
+		assert.equal(other.status, 200);
+	});
+
+	await test("登录成功会清零失败计数", async () => {
+		const ip = "203.0.113.12";
+		for (let i = 0; i < 9; i++) await adminLogin("wrong-pass", ip);
+		assert.equal((await adminLogin("test-admin-pass", ip)).status, 200);
+		for (let i = 1; i <= 9; i++) {
+			const res = await adminLogin("wrong-pass", ip);
+			assert.equal(res.status, 401, `清零后第 ${i} 次应为 401`);
+		}
+	});
+
 	// ── 密码管理与分享链路（KV 全真） ──
 	let generatedPassword = "";
 	await test("manage-passwords generate → 返回强密码", async () => {
@@ -617,6 +653,34 @@ try {
 			data.token,
 			await hmacSha256Hex(TEST_SECRET, "diary/test-post"),
 		);
+	});
+
+	await test("文章密码连续输错 20 次 → 429，分享口令共用同一计数", async () => {
+		const ip = "203.0.113.20";
+		const verify = (password, encryptionId = "test-enc-id") =>
+			fetch(`${BASE}/api/verify-password`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+				body: JSON.stringify({
+					encryptionId,
+					postSlug: "diary/test-post",
+					password,
+				}),
+			});
+		for (let i = 1; i <= 19; i++) {
+			const res = await verify(`wrong-${i}`);
+			assert.equal(res.status, 401, `第 ${i} 次应为 401`);
+		}
+		// 不存在的 encryptionId 也计数（否则可借此无限次猜分享口令）
+		assert.equal((await verify("wrong-20", "no-such-id")).status, 404);
+		assert.equal((await verify(generatedPassword)).status, 429);
+
+		const key = await fetch(`${BASE}/api/auth/key/`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+			body: JSON.stringify({ token: "share:guess", slug: "diary/test-post" }),
+		});
+		assert.equal(key.status, 429);
 	});
 
 	await test("manage-passwords list 包含刚生成的条目", async () => {

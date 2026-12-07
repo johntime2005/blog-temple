@@ -16,7 +16,18 @@
  *   "username": "用户名",
  *   "message": "登录成功"
  * }
+ *
+ * 同一 IP 15 分钟内输错 10 次后返回 429（见 _lib/rate-limit.ts）。
  */
+
+import {
+	checkRateLimit,
+	clearFailures,
+	recordFailure,
+	tooManyAttempts,
+	USER_LOGIN_LIMIT,
+} from "../../_lib/rate-limit";
+import { timingSafeEqual } from "../../_lib/session";
 
 interface Env {
 	POST_ENCRYPTION: KVNamespace;
@@ -55,6 +66,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 		);
 	}
 
+	const limit = await checkRateLimit(context.request, USER_LOGIN_LIMIT);
+	if (limit.limited) {
+		return tooManyAttempts(limit);
+	}
+
 	try {
 		const body = (await context.request.json()) as LoginRequest;
 		const { username, password } = body;
@@ -76,6 +92,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 		);
 
 		if (!userDataStr) {
+			await recordFailure(context.request, USER_LOGIN_LIMIT);
 			return new Response(
 				JSON.stringify({ success: false, message: "用户名或密码错误" }),
 				{
@@ -89,7 +106,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
 		// 验证密码
 		const passwordHash = await hashPassword(password);
-		if (passwordHash !== userData.passwordHash) {
+		if (!timingSafeEqual(passwordHash, userData.passwordHash)) {
+			await recordFailure(context.request, USER_LOGIN_LIMIT);
 			return new Response(
 				JSON.stringify({ success: false, message: "用户名或密码错误" }),
 				{
@@ -98,6 +116,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 				},
 			);
 		}
+
+		await clearFailures(context.request, USER_LOGIN_LIMIT);
 
 		// 生成 session token
 		const token = crypto.randomUUID();

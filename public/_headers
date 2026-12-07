@@ -2,9 +2,17 @@
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 
-  # 内容安全策略 - 允许统计脚本、Sveltia CMS (unpkg CDN + GitHub API) 和必要的外部资源
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.clarity.ms https://*.google-analytics.com https://static.cloudflareinsights.com https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; connect-src 'self' https://api.iconify.design https://api.simplesvg.com https://api.unisvg.com https://api.github.com https://github.com https://raw.githubusercontent.com https://*.githubusercontent.com https://www.googletagmanager.com https://www.clarity.ms https://*.google-analytics.com https://*.clarity.ms https://unpkg.com; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com https://unpkg.com; font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; frame-src https://www.googletagmanager.com; object-src 'none'; base-uri 'self'; form-action 'self' https://github.com https://blog.johntime.top
+  # 内容安全策略：这里只列与配置无关的固定来源（统计、Sveltia CMS、CDN、Mermaid 等）。
+  # 评论后端、番组 API、Meting、Umami 等随配置变化的域名由构建时的
+  # src/integrations/csp.mjs 从配置推导，合并进 dist/_headers，不要在这里手工添加。
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.clarity.ms https://*.google-analytics.com https://static.cloudflareinsights.com https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; connect-src 'self' https://api.iconify.design https://api.simplesvg.com https://api.unisvg.com https://api.github.com https://github.com https://raw.githubusercontent.com https://*.githubusercontent.com https://www.githubstatus.com https://www.googletagmanager.com https://www.clarity.ms https://*.google-analytics.com https://*.clarity.ms https://unpkg.com; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com https://unpkg.com; font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; frame-src https://www.googletagmanager.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://github.com https://blog.johntime.top
+
+# Vite 产物文件名带内容哈希，内容变了文件名就变，可以让浏览器永久缓存、不再回源校验
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
 
 # llms.txt 含中文，显式声明 UTF-8，避免浏览器按本地编码解码出乱码
 /llms.txt

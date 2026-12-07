@@ -40,8 +40,8 @@
 	"bangumi": {
 		"userId": "johntime",
 		"mode": "dynamic",
-		"apiUrl": "https://api.bangumi.one",
-		"subjectBaseUrl": "https://bangumi.one/subject/",
+		"apiUrl": "https://api.bgm.tv",
+		"subjectBaseUrl": "https://bgm.tv/subject/",
 		"categoryOrder": ["anime", "book", "music", "game"]
 	},
 	"pages": {

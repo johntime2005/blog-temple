@@ -9,6 +9,28 @@ declare global {
 		swup: any;
 		spineModelInitialized?: boolean;
 		floatingTOCListenersInitialized?: boolean;
+		/** 以下标记防止 Swup 换页重跑脚本时重复注册监听 */
+		__fireflyTocAutoCloseBound?: boolean;
+		__fireflyTypewriterBound?: boolean;
+		__fireflyNavPanelsBound?: boolean;
+		__fireflyPostListLayoutBound?: boolean;
+		__fireflyFontManagerInit?: boolean;
+		__fireflyCoverImageBound?: boolean;
+		__fireflyRssCopyHooked?: boolean;
+		/** /api/config/announcement 的响应，整页加载时只请求一次 */
+		__fireflyAnnouncementOverride?: Promise<{
+			source?: string;
+			data?: {
+				title?: string;
+				content?: string;
+				link?: {
+					enable?: boolean;
+					url?: string;
+					text?: string;
+					external?: boolean;
+				};
+			};
+		} | null>;
 		spinePlayerInstance?: any;
 		initSemifullScrollDetection?: () => void;
 		semifullScrollHandler?: () => void;

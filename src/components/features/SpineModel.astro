@@ -153,6 +153,14 @@ import { url } from "@/utils/url-utils";
       return;
     }
 
+    // 运行时还在下载时（unpkg 慢或被墙），Swup 换页会重新执行本脚本、再次调用到这里。
+    // 这时不能清空容器重新加载，否则会再建一个 SpinePlayer（多一块 WebGL 画布）
+    if (window.__fireflySpineLoading) {
+      console.log("⏳ Spine model is still loading, skipping...");
+      return;
+    }
+    window.__fireflySpineLoading = true;
+
     console.log("🎯 Initializing Spine Model...");
 
     // 先清理可能存在的旧实例
@@ -227,6 +235,7 @@ import { url } from "@/utils/url-utils";
 
       // 标记为已初始化
       window.spineModelInitialized = true;
+      window.__fireflySpineLoading = false;
 
       // 创建 SpinePlayer
       new window.spine.SpinePlayer("spine-player-container", {
@@ -404,6 +413,7 @@ import { url } from "@/utils/url-utils";
 
       // 重置初始化标志，允许重试
       window.spineModelInitialized = false;
+      window.__fireflySpineLoading = false;
 
       const errorDiv = document.getElementById("spine-error");
       if (errorDiv) {
@@ -418,28 +428,31 @@ import { url } from "@/utils/url-utils";
     }
   }
 
-  // 监听页面卸载事件，清理资源
-  window.addEventListener("beforeunload", cleanupSpineModel);
+  // Swup 每次换页都会重新执行本脚本，下面的监听只注册一次，避免越叠越多
+  if (!window.__fireflySpineListenersBound) {
+    window.__fireflySpineListenersBound = true;
 
-  // 监听 Swup 页面切换事件（如果使用了 Swup）
-  if (typeof window.swup !== "undefined" && window.swup.hooks) {
-    window.swup.hooks.on("content:replace", () => {
-      // 只更新响应式显示，不重新创建模型
+    // 监听页面卸载事件，清理资源
+    window.addEventListener("beforeunload", cleanupSpineModel);
+
+    // Swup 页面切换后只更新响应式显示，不重新创建模型。
+    // 用 Swup 4 派发的 DOM 事件：首次执行时 Swup 通常还没加载，拿不到 window.swup
+    document.addEventListener("swup:content:replace", () => {
       setTimeout(() => {
         updateResponsiveDisplay();
       }, 100);
     });
+
+    // 监听 popstate 事件（浏览器前进后退）
+    window.addEventListener("popstate", () => {
+      setTimeout(() => {
+        updateResponsiveDisplay();
+      }, 100);
+    });
+
+    // 监听窗口大小变化
+    window.addEventListener("resize", updateResponsiveDisplay);
   }
-
-  // 监听 popstate 事件（浏览器前进后退）
-  window.addEventListener("popstate", () => {
-    setTimeout(() => {
-      updateResponsiveDisplay();
-    }, 100);
-  });
-
-  // 监听窗口大小变化
-  window.addEventListener("resize", updateResponsiveDisplay);
 
   // 页面加载完成后初始化（只初始化一次）
   if (document.readyState === "loading") {

@@ -3,6 +3,13 @@
  * 负责处理图标的加载状态显示
  */
 
+/**
+ * 监听新加入页面的图标容器。它挂在 body 上，Swup 换页后依然有效，整页只需要一个。
+ * Layout 每次换页都会再调用 initIconLoader()，若每次都新建，观察者会越积越多，
+ * 之后每次 DOM 变化都要多处理一遍
+ */
+let addedIconObserver: MutationObserver | null = null;
+
 export function initIconLoader(): void {
 	// 初始化单个图标容器
 	function initContainer(container: Element) {
@@ -94,9 +101,9 @@ export function initIconLoader(): void {
 	// 初始化页面上现有的图标
 	document.querySelectorAll("[data-icon-container]").forEach(initContainer);
 
-	// 监听新添加的图标
-	if (window.MutationObserver) {
-		const observer = new MutationObserver((mutations) => {
+	// 监听新添加的图标（只建一个，见 addedIconObserver）
+	if (window.MutationObserver && !addedIconObserver) {
+		addedIconObserver = new MutationObserver((mutations) => {
 			mutations.forEach((mutation) => {
 				mutation.addedNodes.forEach((node) => {
 					if (node.nodeType === Node.ELEMENT_NODE) {
@@ -113,7 +120,7 @@ export function initIconLoader(): void {
 			});
 		});
 
-		observer.observe(document.body, {
+		addedIconObserver.observe(document.body, {
 			childList: true,
 			subtree: true,
 		});

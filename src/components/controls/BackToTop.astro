@@ -48,18 +48,16 @@ import FloatingButton from "@/components/common/FloatingButton.astro";
       }
     };
   }
-  // ... existing initialization logic ...
-  // 页面加载完成后初始化
-  document.addEventListener("DOMContentLoaded", () => {
-    new BackToTopManager();
-  });
-
-  // 如果页面已经加载完成，立即初始化
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
+  // 只创建一个实例：Swup 每次换页都会重新执行本脚本，
+  // 重复创建会让 scroll 监听越叠越多
+  if (!window.__fireflyBackToTopInit) {
+    window.__fireflyBackToTopInit = true;
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => {
+        new BackToTopManager();
+      });
+    } else {
       new BackToTopManager();
-    });
-  } else {
-    new BackToTopManager();
+    }
   }
 </script>

@@ -824,7 +824,12 @@ const siteGraph = isHomePageCheck
     // MAIN_PANEL_OVERLAPS_BANNER_HEIGHT,
   } from "@/constants/constants";
   import { backgroundWallpaper, expressiveCodeConfig, siteConfig } from "@/config";
+  import { markRunOnceEdgeScripts } from "@/utils/edge-scripts";
   import "@/utils/icon-bundle";
+
+  // module 脚本在整页解析完之后才执行，此时 Cloudflare 注入在 body 末尾的脚本已经在 DOM 里，
+  // 而 Swup 要等空闲时才初始化，赶得上在第一次换页之前标记
+  markRunOnceEdgeScripts();
 
   /* Preload fonts */
   // (async function() {

@@ -8,12 +8,18 @@ const { analyticsId } = Astro.props;
 
 <!-- Google tag (gtag.js) -->
 <script is:inline data-swup-ignore-script async src={`https://www.googletagmanager.com/gtag/js?id=${analyticsId}`}></script>
-<script is:inline data-swup-ignore-script define:vars={{analyticsId}}>window.dataLayer = window.dataLayer || [];
+<script is:inline data-swup-ignore-script define:vars={{analyticsId}}>
+// define:vars 会丢掉 data-swup-ignore-script，Swup 每次换页都会重新执行本脚本。
+// 每执行一次 config 就多发一次 page_view，换页统计交给 GA4 按浏览器历史记录自动采集，这里只执行一次
+if (!window.__fireflyGaInit) {
+    window.__fireflyGaInit = true;
+    window.dataLayer = window.dataLayer || [];
 
-function gtag() {
-    dataLayer.push(arguments);
+    function gtag() {
+        dataLayer.push(arguments);
+    }
+
+    gtag('js', new Date());
+    gtag('config', analyticsId);
 }
-
-gtag('js', new Date());
-gtag('config', analyticsId);
 </script>
