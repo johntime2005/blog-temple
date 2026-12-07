@@ -19,7 +19,7 @@
  *   413 body_too_large
  *   429 rate_limited（带 Retry-After）
  *   503 unavailable  没有配置 Workers AI 绑定，或模型额度用完
- *   502 upstream_error / 504 upstream_timeout  模型出错 / 超时
+ *   500 upstream_error / upstream_timeout  模型出错 / 超时，可能带 detail（Workers AI 的数字错误码）
  *
  * 依赖 wrangler.toml 中的 Workers AI 绑定 AI（只在 production 环境配置）。
  * 模型默认 DEFAULT_MODEL，可用环境变量 KANBAN_AI_MODEL 覆盖。
@@ -165,7 +165,11 @@ async function writeCachedReply(key: string, reply: Reply): Promise<void> {
 }
 
 class ModelError extends Error {
-	constructor(readonly code: "upstream_error" | "upstream_timeout" | "unavailable") {
+	constructor(
+		readonly code: "upstream_error" | "upstream_timeout" | "unavailable",
+		/** Workers AI 的数字错误码（如 5007 模型不存在），放进响应方便排查，不含敏感信息 */
+		readonly detail?: string,
+	) {
 		super(code);
 	}
 }
@@ -192,14 +196,12 @@ async function runModel(
 		);
 	});
 	try {
-		const output = await Promise.race([
-			// 模型名来自环境变量，类型上不是已知模型的字面量
-			(env.AI.run as (model: string, inputs: unknown) => Promise<unknown>)(
-				model,
-				inputs,
-			),
-			timeout,
-		]);
+		// 模型名来自环境变量，类型上不是已知模型的字面量，所以换一个宽松的签名。
+		// 保持 ai.run(...) 方法调用，this 才指向绑定（单元测试里的假绑定也依赖 this）
+		const ai = env.AI as unknown as {
+			run(model: string, inputs: unknown): Promise<unknown>;
+		};
+		const output = await Promise.race([ai.run(model, inputs), timeout]);
 		return extractModelText(output);
 	} catch (err) {
 		if (err instanceof ModelError) throw err;
@@ -210,6 +212,7 @@ async function runModel(
 			/4006|allocation|quota|capacity/i.test(message)
 				? "unavailable"
 				: "upstream_error",
+			/\b(\d{4})\b/.exec(message)?.[1],
 		);
 	} finally {
 		clearTimeout(timer);
@@ -246,7 +249,7 @@ async function handleSummary(
 
 	const raw = await runModel(env, buildSummaryMessages(article), 160);
 	const reply = splitEmotion(raw, LIMITS.summaryReply);
-	if (!reply) return json({ error: "upstream_error" }, 502);
+	if (!reply) return json({ error: "upstream_error" }, 500);
 	await writeCachedReply(cacheKey, reply);
 	return json(reply);
 }
@@ -264,7 +267,7 @@ async function handleChat(
 		: null;
 	const raw = await runModel(env, buildChatMessages(req, article), 400);
 	const reply = splitEmotion(raw, LIMITS.chatReply);
-	if (!reply) return json({ error: "upstream_error" }, 502);
+	if (!reply) return json({ error: "upstream_error" }, 500);
 	return json(reply);
 }
 
@@ -288,12 +291,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 			? await handleSummary(aiEnv, request, req)
 			: await handleChat(aiEnv, request, req);
 	} catch (err) {
+		// 不用 502/504：生产环境里 Cloudflare 会把这两种状态的响应体换成它自己的
+		// 「error code: 502」错误页，前端和排查都拿不到 JSON 里的错误码
 		if (err instanceof ModelError) {
-			const status =
-				err.code === "upstream_timeout" ? 504 : err.code === "unavailable" ? 503 : 502;
-			return json({ error: err.code }, status);
+			return json(
+				{ error: err.code, ...(err.detail && { detail: err.detail }) },
+				err.code === "unavailable" ? 503 : 500,
+			);
 		}
 		console.error("Kanban: unexpected error", err);
-		return json({ error: "upstream_error" }, 502);
+		return json({ error: "upstream_error" }, 500);
 	}
 };

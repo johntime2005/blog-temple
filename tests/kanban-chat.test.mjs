@@ -41,12 +41,13 @@ function assets(pages) {
 	};
 }
 
+// 和真实的 Workers AI 绑定一样，run 依赖 this：
+// 接口若把 run 单独取出来再调用（丢掉 this），这里会直接报错
 function fakeAI(reply) {
-	const calls = [];
 	return {
-		calls,
+		calls: [],
 		async run(model, inputs) {
-			calls.push({ model, inputs });
+			this.calls.push({ model, inputs });
 			return typeof reply === "function" ? reply(model, inputs) : reply;
 		},
 	};
@@ -234,13 +235,15 @@ test("maps Workers AI failures to stable error codes", async () => {
 	assert.equal(result.status, 503);
 	assert.equal(result.json.error, "unavailable");
 
+	// 不用 502：生产环境里 Cloudflare 会把 502/504 的响应体换成它自己的错误页
 	const broken = fakeAI(() => {
-		throw new Error("5007: model error");
+		throw new Error("5007: No such model");
 	});
 	result = await call({ intent: "chat", message: "hi" }, { AI: broken });
-	assert.equal(result.status, 502);
-	assert.equal(result.json.error, "upstream_error");
+	assert.equal(result.status, 500);
+	assert.deepEqual(result.json, { error: "upstream_error", detail: "5007" });
 
 	result = await call({ intent: "chat", message: "hi" }, { AI: fakeAI({ response: "  " }) });
-	assert.equal(result.status, 502);
+	assert.equal(result.status, 500);
+	assert.equal(result.json.error, "upstream_error");
 });
