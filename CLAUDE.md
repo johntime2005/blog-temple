@@ -12,7 +12,12 @@ johntime 的个人博客，基于 Firefly 主题（源自 Fuwari）二次开发�
 
 ## 常用命令
 
-包管理用 pnpm（`packageManager: pnpm@9.14.4`，CI 执行 `pnpm install --frozen-lockfile`；`bun.lock` 不是权威锁文件）。Node 版本见 `.node-version`（24.12.0；Astro 7 要求 ≥ 22.12）。
+包管理用 pnpm（`packageManager: pnpm@9.14.4`，CI 执行 `pnpm install --frozen-lockfile`）。Node 版本见 `.node-version`（24.12.0；Astro 7 要求 ≥ 22.12）。
+
+> Cloudflare Pages 构建时检测到 `bun.lock` 会改用 bun，并按冻结的锁文件安装依赖。所以增删依赖后 `bun.lock` 也要同步更新，否则 Pages 会在安装依赖这一步直接失败（`only-allow pnpm` 和删除 jszip 都因此让 Pages 构建失败过）。
+>
+> - 本地可以用 `bunx bun@latest install --frozen-lockfile` 验证。
+> - 重新生成 `bun.lock` 时注意 npm 源：配置了镜像源时，bun 会把镜像地址写进每个条目。
 
 | 命令 | 作用 |
 |---|---|
