@@ -9,6 +9,7 @@ import {
 	setToken,
 	verifyAuth,
 } from "@/utils/auth-client";
+import { loadPrivateManifest } from "@/utils/private-manifest";
 import AdminPanel from "./AdminPanel.svelte";
 // 导入现有组件
 import CategoryManager from "./CategoryManager.svelte";
@@ -47,6 +48,44 @@ interface Props {
 }
 
 let { categories, posts }: Props = $props();
+
+// /admin/ 是公开的静态页面，构建期 props 只含可公开列出的文章。
+// 站长登录后解密私密清单（/api/private-manifest.json），
+// 补上私密、加密和 unlisted 文章，以及它们对分类计数的贡献。
+let hiddenPosts = $state<Post[]>([]);
+let hiddenPostsError = $state("");
+const allPosts = $derived([...posts, ...hiddenPosts]);
+const allCategories = $derived(
+	categories.map((c) => ({
+		...c,
+		postCount:
+			c.postCount +
+			hiddenPosts.filter((p) => (p.category.trim() || "未分类") === c.name)
+				.length,
+	})),
+);
+
+async function loadHiddenPosts(token: string) {
+	const result = await loadPrivateManifest(token);
+	if (result.status === "ok") {
+		hiddenPosts = result.posts.map((p) => ({
+			slug: p.id,
+			title: p.data.title,
+			published: p.data.published,
+			encrypted: p.data.encrypted ?? false,
+			encryptionId: p.data.encryptionId ?? "",
+			category: p.data.category ?? "",
+			tags: p.data.tags ?? [],
+		}));
+		hiddenPostsError = "";
+	} else {
+		hiddenPosts = [];
+		hiddenPostsError =
+			result.status === "unauthorized"
+				? "无权读取私密文章清单"
+				: result.message;
+	}
+}
 
 // 导航标签
 type TabId = "dashboard" | "posts" | "categories" | "settings" | "encryption";
@@ -133,6 +172,7 @@ async function verifyStoredToken(token: string) {
 			adminToken = token;
 			username = auth.username || "";
 			isLoggedIn = true;
+			loadHiddenPosts(token);
 		} else if (auth.valid) {
 			loginError = "您不是站长，无权访问管理后台";
 			clearToken();
@@ -168,6 +208,8 @@ async function handleLogout() {
 	adminToken = "";
 	username = "";
 	isLoggedIn = false;
+	hiddenPosts = [];
+	hiddenPostsError = "";
 }
 
 function switchTab(tab: TabId) {
@@ -186,7 +228,7 @@ const navItems: { id: TabId; label: string; icon: string }[] = [
 
 // 仪表盘数据（WordPress 风格概览，全部由构建期传入的 props 计算，无需请求）
 const recentPosts = $derived(() =>
-	[...posts]
+	[...allPosts]
 		.sort(
 			(a, b) =>
 				new Date(b.published).getTime() - new Date(a.published).getTime(),
@@ -197,7 +239,7 @@ const recentPosts = $derived(() =>
 const dashboardStats = $derived(() => [
 	{
 		label: "文章总数",
-		value: posts.length,
+		value: allPosts.length,
 		icon: "material-symbols:article",
 		tab: "posts" as TabId,
 	},
@@ -209,7 +251,7 @@ const dashboardStats = $derived(() => [
 	},
 	{
 		label: "加密文章",
-		value: posts.filter((p) => p.encrypted).length,
+		value: allPosts.filter((p) => p.encrypted).length,
 		icon: "material-symbols:lock",
 		tab: "encryption" as TabId,
 	},
@@ -249,7 +291,7 @@ let searchQuery = $state("");
 let filterCategory = $state("all");
 
 const filteredPosts = $derived(() => {
-	let result = posts;
+	let result = allPosts;
 
 	if (filterCategory !== "all") {
 		result = result.filter((p) => p.category === filterCategory);
@@ -270,7 +312,7 @@ const filteredPosts = $derived(() => {
 // 获取分类列表
 const categoryList = $derived(() => {
 	const cats = new Set<string>();
-	posts.forEach((p) => {
+	allPosts.forEach((p) => {
 		if (p.category) cats.add(p.category);
 	});
 	return Array.from(cats).sort();
@@ -492,6 +534,13 @@ const categoryList = $derived(() => {
 								</select>
 						</div>
 						
+						{#if hiddenPostsError}
+							<p class="hidden-posts-error">
+								<Icon icon="material-symbols:warning" />
+								私密、加密与 unlisted 文章未加载：{hiddenPostsError}
+							</p>
+						{/if}
+
 						<!-- 文章列表 -->
 						<div class="posts-list">
 							{#each filteredPosts() as post}
@@ -539,7 +588,10 @@ const categoryList = $derived(() => {
 								分类管理
 							</h2>
 						</div>
-						<CategoryManager categories={categories} />
+						<!-- CategoryManager 只在挂载时读取 props，私密文章计数到达后需要重新挂载 -->
+						{#key hiddenPosts}
+							<CategoryManager categories={allCategories} />
+						{/key}
 					</div>
 					
 				{:else if activeTab === "settings"}
@@ -584,7 +636,7 @@ const categoryList = $derived(() => {
 								加密管理
 							</h2>
 						</div>
-						<AdminPanel posts={posts} />
+						<AdminPanel posts={allPosts} />
 					</div>
 				{/if}
 			</div>
@@ -646,6 +698,18 @@ const categoryList = $derived(() => {
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		gap: 0.5rem;
+		padding: 0.75rem;
+		margin-bottom: 1rem;
+		background: rgba(239, 68, 68, 0.1);
+		border-radius: 8px;
+		color: #ef4444;
+		font-size: 0.875rem;
+	}
+
+	.hidden-posts-error {
+		display: flex;
+		align-items: center;
 		gap: 0.5rem;
 		padding: 0.75rem;
 		margin-bottom: 1rem;

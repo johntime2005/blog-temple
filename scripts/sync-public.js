@@ -30,6 +30,19 @@ const IGNORES = new Set([
 	".astro-cloudflare-server",
 ]);
 
+// 数据库导出等不论放在哪一层都不能进公开仓库的文件类型。
+// 本脚本是把整个项目镜像过去（只排除上面的 IGNORES），仓库里被跟踪的私有文件都会被带走，
+// 例如根目录的 WordPress 数据库导出 word_*.sql 就曾因此同步到公开模板仓库。
+const IGNORE_EXTENSIONS = new Set([".sql", ".sql.gz", ".dump"]);
+
+function isIgnoredFile(name) {
+	const lower = name.toLowerCase();
+	for (const ext of IGNORE_EXTENSIONS) {
+		if (lower.endsWith(ext)) return true;
+	}
+	return false;
+}
+
 // Paths to skip during the main recursive copy (handled manually)
 const SKIP_RECURSIVE_COPY = new Set([POSTS_DIR, CATEGORIES_DIR]);
 
@@ -120,11 +133,11 @@ function copyProjectFiles() {
 		if (srcPath === OUTPUT_DIR) continue;
 
 		// Skip ignored top-level files/dirs
-		if (IGNORES.has(entry)) continue;
+		if (IGNORES.has(entry) || isIgnoredFile(entry)) continue;
 
 		const filterFunc = (src, _dest) => {
 			const basename = path.basename(src);
-			if (IGNORES.has(basename)) return false;
+			if (IGNORES.has(basename) || isIgnoredFile(basename)) return false;
 
 			// Exact path match for skipped directories
 			if (SKIP_RECURSIVE_COPY.has(src)) {

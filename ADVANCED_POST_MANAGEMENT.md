@@ -46,15 +46,19 @@
 
 ```yaml
 visibility: "public"   # 完全公开（默认）
-visibility: "unlisted" # 仅通过直接链接访问（不出现在列表中）
-visibility: "private"  # 完全隐藏（生产环境不生成页面）
+visibility: "unlisted" # 知道链接就能看（正文明文），但不出现在任何列表中
+visibility: "private"  # 正文加密，只有站长登录后能看，也不出现在任何列表中
 ```
 
 **使用场景：**
 
 - `public`：正常发布的文章
-- `unlisted`：分享链接但不想公开展示的文章（如内部文档、特殊活动页面）
-- `private`：完全私密的文章，在生产环境不会生成任何文件
+- `unlisted`：分享链接但不想公开展示的文章（如内部文档、特殊活动页面）。正文是明文，拿到链接的人都能看
+- `private`：只给自己看的文章（如日记）。页面照常生成，但正文在构建期加密，访客只会看到"需要登录"；站长登录后自动解锁，也能在首页的私密文章列表和后台文章列表里找到它
+
+"不出现在任何列表中"是指：首页、归档、标签、分类、栏目、侧边栏、上一篇/下一篇、相关推荐、RSS、sitemap、站内搜索和 `/admin/` 静态页都不会带出它的标题或链接，页面本身也带 `noindex`。
+
+> 想让文章在生产环境完全不生成页面，用 `draft: true`（开发环境照常预览）。
 
 **示例：**
 
@@ -138,9 +142,10 @@ published: 2025-11-17
 hideFromHome: true
 hideFromArchive: true
 showInWidget: false
-# 只能通过直接链接访问，不在任何列表显示
 ---
 ```
+
+> 这样只是不在首页、归档页和侧边栏显示，文章仍会出现在标签/分类页、RSS、sitemap、站内搜索和上一篇/下一篇里。想让它彻底不出现在任何列表中，用 `visibility: "unlisted"`。
 
 **案例 2：归档但可搜索**
 ```yaml
@@ -314,18 +319,22 @@ seoNoFollow: true
 
 **所有提交到 Git 仓库的文件都是可见的！** 即使设置了 `visibility: "private"` 或 `draft: true`，文件内容仍然会被提交到 GitHub，任何能访问仓库的人都能看到。
 
-这些字段只是控制生产环境是否生成页面，**不能保护文件内容本身**。
+这些字段控制的是网站上谁能看到，**不能保护仓库里的源文件**。
 
 ### 方案对比
 
-| 方案 | 隐私级别 | 文件在 Git | 文件是否生成 | 适用场景 |
+| 方案 | 隐私级别 | 文件在 Git | 网站上的页面 | 适用场景 |
 |------|---------|-----------|------------|---------|
 | **`.gitignore` 排除** | ⭐⭐⭐⭐⭐ | ❌ 不提交 | 取决于本地 | **绝对隐私** |
-| **本地加密后提交** | ⭐⭐⭐⭐⭐ | ✅ 加密内容 | 否 | 云端备份 + 隐私 |
-| `draft: true` | ⭐⭐ | ✅ 明文 | 否（生产） | 草稿，内容可见 |
-| `visibility: "private"` | ⭐⭐ | ✅ 明文 | 否（生产） | 同上 |
-| `visibility: "unlisted"` | ⭐ | ✅ 明文 | 是 | 半公开 |
-| `encrypted: true` | ⭐⭐⭐ | ✅ 明文 | 是（前端加密） | 密码保护页面 |
+| **本地加密后提交** | ⭐⭐⭐⭐⭐ | ✅ 加密内容 | 不生成 | 云端备份 + 隐私 |
+| `draft: true` | ⭐⭐ | ✅ 明文 | 不生成（生产） | 草稿 |
+| `visibility: "private"` | ⭐⭐⭐ | ✅ 明文 | 生成，正文加密，只有站长能看 | 只给自己看的文章 |
+| `accessLevel: "members-only"` / `"restricted"` | ⭐⭐⭐ | ✅ 明文 | 同 `private` | 同上 |
+| `encrypted: true` + `encryptionId` | ⭐⭐⭐ | ✅ 明文 | 生成，正文加密，凭文章密码解锁 | 给特定的人看 |
+| `password: "..."` | ⭐⭐ | ✅ 明文（密码也在里面） | 生成，正文用该密码加密 | 轻度保护 |
+| `visibility: "unlisted"` | ⭐ | ✅ 明文 | 生成，正文明文 | 半公开 |
+
+除了 `password` 和默认的公开文章，表里会生成页面的方式都不会出现在任何列表中（见上文"全局可见性级别"）。所有受保护的文章都不输出评论区和目录，免得评论或小标题泄漏内容。
 
 ### 推荐方案
 
@@ -418,43 +427,58 @@ visibility: "unlisted"  # 仅通过链接访问
 - 临时活动页面
 - 不希望被搜索到但可以直接访问的内容
 
-#### 5. **前端密码保护** - 使用 `encrypted: true`
+#### 5. **只给自己看** - 使用 `visibility: "private"`
+
+```yaml
+---
+title: 2024-01-01 日记
+published: 2024-01-01
+visibility: "private"
+---
+```
+
+- 页面照常生成，正文在构建期用服务端主密钥派生的密钥加密，访客只能看到"需要登录"
+- 站长登录后自动解锁；首页的私密文章列表和后台文章列表里都能找到它
+- `accessLevel: "members-only"` / `"restricted"` 目前效果相同：Pages Functions 没法逐篇判断普通用户的权限，所以只放行站长
+- 正文用 `marked` 单独渲染，KaTeX、Mermaid、callout 和自定义指令不生效
+
+#### 6. **凭密码给特定的人看** - 使用 `encrypted: true` + `encryptionId`
 
 ```yaml
 ---
 title: 敏感技术文档
 published: 2025-11-17
 encrypted: true
-password: "your-strong-password"
+encryptionId: "tech-doc"   # 在 KV 里用这个 ID 设置密码
 ---
 ```
 
-**适用场景**：
-- 防止搜索引擎索引
-- 轻度"礼貌性"保护
-- **注意**：源文件内容仍在 Git 中，只是页面需要密码
+再用 `pnpm manage-password`（或后台）给 `tech-doc` 设置密码，详见 [ENCRYPTION_GUIDE.md](./ENCRYPTION_GUIDE.md)。
 
-**⚠️ 重大安全警告**：
+- 密码存在 Cloudflare KV 里，不进 Git，在服务端校验
+- 页面里的密文由服务端主密钥派生的密钥加密，拿到 HTML 也没法离线破解
+- 站长登录后自动解锁；站长也可以在后台生成有时效的分享口令，对方在密码框里输入即可
+- 只写了 `encrypted: true`、漏了 `encryptionId` 时，构建会给出警告，文章按 `private` 处理（只有站长能看）
+- 和第 5 种一样，正文用 `marked` 单独渲染
 
-这**不是真正的安全**！存在以下问题：
+#### 7. **页面内密码（轻度保护）** - 使用 `password`
 
-1. **密码明文存储在 Git**
-   - 任何能访问仓库的人都能看到密码
-   - Git 历史永久保存密码
+```yaml
+---
+title: 小范围分享
+published: 2025-11-17
+password: "your-strong-password"
+passwordHint: "可选的密码提示"
+---
+```
 
-2. **前端加密不安全**
-   - 技术人员可以轻松绕过（查看源代码、禁用 JS、修改代码）
-   - 加密内容必须发送到浏览器，可以被截获
-   - 本质上是"安全剧场"（看起来安全但实际不安全）
+这是上游 Firefly 的密码保护：正文在构建时用这个密码加密（PBKDF2 + AES-GCM），访客输入密码后在浏览器里解密。文章仍然出现在列表中，但摘要显示为加密提示，评论区不输出。
 
-3. **弱密码更危险**
-   - 即使强密码，在前端也可以被暴力破解
+**⚠️ 安全说明**：
 
-**安全性说明**：
-- ⚠️ **仅适用于**：防止搜索引擎、礼貌性保护
-- ❌ **不适用于**：真正的隐私内容、敏感信息
-- ⚠️ 前端加密可被技术手段破解
-- ⚠️ 密码会被硬编码在仓库中
+1. **密码明文写在 frontmatter 里**：任何能看到仓库的人都能看到，Git 历史会永久保存
+2. **密文随页面公开**：弱密码可以被离线暴力破解
+3. **只适合轻度的"礼貌性"保护**：真正的隐私内容请用第 5、6 种方式，或者干脆不提交到公开仓库
 
 **查看详细说明**：[ENCRYPTION_SECURITY_WARNING.md](./ENCRYPTION_SECURITY_WARNING.md)
 
@@ -656,12 +680,9 @@ files.forEach(file => {
 
 ### Q5: 如何实现"仅会员可见"的文章？
 
-**A**: 当前版本的 `accessLevel` 字段已定义但未实现权限验证逻辑。要实现真正的权限控制，需要：
+**A**: 设置 `accessLevel: "members-only"`（或 `"restricted"`）。正文会在构建期加密，文章不出现在任何列表中。
 
-1. 使用 Cloudflare Workers 或其他服务端方案
-2. 或者使用 `encrypted` + `password` 字段作为简单的访问控制
-
-**未来计划**：可以基于 `accessLevel` 字段扩展为基于用户身份的访问控制系统。
+目前 Pages Functions 拿不到文章的权限设置，没法逐篇判断普通登录用户能不能看，所以这类文章实际上只有站长登录后能读。要给别人看，改用 `encrypted: true` + `encryptionId` 设置文章密码；站长也可以给这类文章生成分享口令（同样需要 `encryptionId`，因为只有密码框能输入口令）。
 
 ---
 
@@ -712,7 +733,7 @@ const postsCollection = defineCollection({
 1. **自定义过滤函数**：在 `content-utils.ts` 中添加更多过滤条件
 2. **侧边栏组件**：修改 `widget/*` 组件以使用 `getWidgetPosts()` 或 `getFeaturedPosts()`
 3. **布局实现**：在 `MainGridLayout.astro` 中根据 `postLayout` 值动态调整样式类
-4. **权限系统**：基于 `accessLevel` 实现服务端权限验证
+4. **权限系统**：区分 `members-only` 与 `restricted`，让普通登录用户也能读 members-only 文章（需要在构建期把文章权限产出给 Functions）
 
 ---
 

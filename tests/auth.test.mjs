@@ -3,7 +3,8 @@
  *
  * 用真实的 wrangler pages dev（Pages Functions 运行时）跑通认证各分支：
  *   1. GET /auth/login          → 302 GitHub、Set-Cookie oauth_state
- *   2. /auth/callback 的 state/CSRF 各失败分支（无 cookie、不匹配、伪造签名、过期）
+ *   2. /auth/callback 的 state/CSRF 校验：cookie 不匹配、伪造签名、过期一律 403；
+ *      没有 cookie（跨域发起，如国内镜像站）时退化为只校验签名和时效
  *   3. 未登录 / 无效 token 访问 /api/auth/key   → 拒绝
  *   4. 站长 session               → 发键、密钥与构建端派生一致、清单可解密（端到端）
  *   5. 普通用户 session           → 403 拒绝
@@ -14,8 +15,11 @@
  * 测试中的 session 记录是直接写入本地 KV 的测试数据准备，
  * 与生产 callback 写入的结构完全一致。
  *
- * 运行：node tests/auth.test.mjs
+ * 运行：pnpm test:auth（端口被占用时：AUTH_TEST_PORT=<空闲端口> pnpm test:auth）
  * 前置：dist/ 已用 GITHUB_CLIENT_SECRET=<TEST_SECRET> 构建（脚本会校验）
+ *
+ * 私密清单的内容取决于本地检出的文章：diary 子模块没检出、也没有非公开文章时清单为空，
+ * 清单相关的用例只验证能否解密，泄漏比对没有可比的文章（会打印提示）。
  */
 
 import assert from "node:assert/strict";
@@ -27,7 +31,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 const require = createRequire(import.meta.url);
 const CryptoJS = require("crypto-js");
 
-const PORT = 8791;
+// 端口被占用时，用 AUTH_TEST_PORT=<端口> pnpm test:auth 换一个
+const PORT = Number(process.env.AUTH_TEST_PORT) || 8791;
 const BASE = `http://127.0.0.1:${PORT}`;
 const TEST_SECRET = "firefly-test-secret";
 const OWNER = "johntime2005";
@@ -219,9 +224,33 @@ try {
 	// ══ 2. Callback state/CSRF 校验 ═══════════════════════
 	console.log("\n── OAuth 回调 state/CSRF 校验 ──");
 
-	await test("无 state cookie → 403", async () => {
+	// 跨域发起（如国内镜像站）时 cookie 留在发起域，回调域读不到：
+	// 没有 cookie 时只校验 state 的签名和时效，通过后进入授权码换 token。
+	// code=x 换不到 token（或离线时请求失败），所以结果是 5xx，但不能是 403。
+	await test("无 state cookie + 有效签名 → 通过 CSRF 校验（跨域发起）", async () => {
 		const res = await fetch(
 			`${BASE}/auth/callback?code=x&state=${encodeURIComponent(savedState)}`,
+			{ redirect: "manual" },
+		);
+		assert.notEqual(res.status, 403, "有效签名的 state 不应因缺少 cookie 被拒");
+		assert.ok(res.status >= 500, `假授权码不应登录成功，实际 ${res.status}`);
+	});
+
+	await test("无 state cookie + 伪造签名 → 403", async () => {
+		const forged = `${Date.now()}.deadbeef.${"0".repeat(64)}`;
+		const res = await fetch(
+			`${BASE}/auth/callback?code=x&state=${encodeURIComponent(forged)}`,
+			{ redirect: "manual" },
+		);
+		assert.equal(res.status, 403);
+	});
+
+	await test("无 state cookie + 过期 state → 403", async () => {
+		const staleTs = Date.now() - 11 * 60 * 1000;
+		const payload = `${staleTs}.cafebabe`;
+		const sig = await hmacSha256Hex(TEST_SECRET, payload);
+		const res = await fetch(
+			`${BASE}/auth/callback?code=x&state=${encodeURIComponent(`${payload}.${sig}`)}`,
 			{ redirect: "manual" },
 		);
 		assert.equal(res.status, 403);
@@ -386,8 +415,11 @@ try {
 		assert.ok(plaintext, "解密结果为空");
 		const posts = JSON.parse(plaintext);
 		assert.ok(Array.isArray(posts));
-		assert.ok(posts.length > 0, "清单为空");
-		assert.ok(posts[0].data.title, "清单条目缺少标题");
+		if (posts.length === 0) {
+			console.log("     （清单为空：本地没有非公开文章，diary 子模块也没检出）");
+		} else {
+			assert.ok(posts[0].data.title, "清单条目缺少标题");
+		}
 	});
 
 	await test("key：admin session 对文章 slug 同样发键", async () => {
@@ -442,29 +474,32 @@ try {
 	// ══ 5.5 统一管理员鉴权（/api/admin/* 中间件） ═════════
 	console.log("\n── 统一管理员鉴权 ──");
 
+	// 鉴权用例走只读 KV 的公告接口（action: get）：分类、文章等接口要通过
+	// GitHub Contents API 读写仓库，需要 GITHUB_PAT，测试环境没有配置。
+
 	await test("admin API：无凭证 → 401（中间件拒绝）", async () => {
-		const res = await fetch(`${BASE}/api/admin/categories`, {
+		const res = await fetch(`${BASE}/api/admin/announcement`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ action: "list" }),
+			body: JSON.stringify({ action: "get" }),
 		});
 		assert.equal(res.status, 401);
 	});
 
 	await test("admin API：普通用户 session → 401", async () => {
-		const res = await fetch(`${BASE}/api/admin/categories`, {
+		const res = await fetch(`${BASE}/api/admin/announcement`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ action: "list", token: USER_TOKEN }),
+			body: JSON.stringify({ action: "get", token: USER_TOKEN }),
 		});
 		assert.equal(res.status, 401);
 	});
 
 	await test("admin API：OAuth admin session（body token）→ 200", async () => {
-		const res = await fetch(`${BASE}/api/admin/categories`, {
+		const res = await fetch(`${BASE}/api/admin/announcement`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ action: "list", token: ADMIN_TOKEN }),
+			body: JSON.stringify({ action: "get", token: ADMIN_TOKEN }),
 		});
 		assert.equal(res.status, 200);
 		const data = await res.json();
@@ -472,15 +507,26 @@ try {
 	});
 
 	await test("admin API：OAuth admin session（Bearer）→ 200", async () => {
-		const res = await fetch(`${BASE}/api/admin/categories`, {
+		const res = await fetch(`${BASE}/api/admin/announcement`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 				Authorization: `Bearer ${ADMIN_TOKEN}`,
 			},
-			body: JSON.stringify({ action: "list" }),
+			body: JSON.stringify({ action: "get" }),
 		});
 		assert.equal(res.status, 200);
+	});
+
+	await test("categories：通过鉴权但未配置 GITHUB_PAT → 500 并提示", async () => {
+		const res = await fetch(`${BASE}/api/admin/categories`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action: "list", token: ADMIN_TOKEN }),
+		});
+		assert.equal(res.status, 500);
+		const data = await res.json();
+		assert.match(JSON.stringify(data), /GITHUB_PAT/);
 	});
 
 	let passwordAdminToken = "";
@@ -497,10 +543,10 @@ try {
 	});
 
 	await test("管理 token 调 admin API → 200（统一层识别）", async () => {
-		const res = await fetch(`${BASE}/api/admin/categories`, {
+		const res = await fetch(`${BASE}/api/admin/announcement`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ action: "list", token: passwordAdminToken }),
+			body: JSON.stringify({ action: "get", token: passwordAdminToken }),
 		});
 		assert.equal(res.status, 200);
 	});
@@ -690,7 +736,9 @@ try {
 		const bytes = CryptoJS.AES.decrypt(manifestRaw.data, manifestKey);
 		const posts = JSON.parse(bytes.toString(CryptoJS.enc.Utf8));
 		privateIds = new Set(posts.map((p) => p.id));
-		assert.ok(privateIds.size > 0);
+		if (privateIds.size === 0) {
+			console.log("     （受保护集合为空，下面的泄漏比对没有可比的文章）");
+		}
 	});
 
 	await test("allPostMeta.json 与受保护集合无交集", async () => {

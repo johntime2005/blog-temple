@@ -3,12 +3,18 @@ import { getCollection } from "astro:content";
 import UnifiedAdmin from "@components/admin/UnifiedAdmin.svelte";
 import Layout from "@layouts/Layout.astro";
 import { getCategoryConfigFromContent } from "@/config/categoryConfig";
+import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 
 const categoryConfig = await getCategoryConfigFromContent();
 
-const allPosts = await getCollection("posts", ({ data }) => {
-	return import.meta.env.PROD ? data.draft !== true : true;
-});
+// 本页是公开的静态 HTML，props 会被序列化进页面，任何人都能看到。
+// 所以这里只放可公开列出的文章；私密、加密、unlisted 文章由 UnifiedAdmin
+// 在站长登录后解密 /api/private-manifest.json 补全（分类计数也在那时补上）。
+const allPosts = await getCollection(
+	"posts",
+	({ data }) =>
+		isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
+);
 
 const postCountMap: Record<string, number> = {};
 for (const post of allPosts) {

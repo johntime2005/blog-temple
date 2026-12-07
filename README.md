@@ -6,9 +6,9 @@
 
 > 基于 [Firefly](https://github.com/CuteLeaf/Firefly) 主题的个性化博客
 >
-> ![Node.js >= 20](https://img.shields.io/badge/node.js-%3E%3D20-brightgreen)
+> ![Node.js >= 22.12](https://img.shields.io/badge/node.js-%3E%3D22.12-brightgreen)
 ![pnpm >= 9](https://img.shields.io/badge/pnpm-%3E%3D9-blue)
-![Astro](https://img.shields.io/badge/Astro-6.4.4-orange)
+![Astro](https://img.shields.io/badge/Astro-7.1.6-orange)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9.2-blue)
 
 **✨ 主题来源**: [CuteLeaf/Firefly](https://github.com/CuteLeaf/Firefly) - 一款清新美观的 Astro 博客主题模板
@@ -37,8 +37,8 @@
 本仓库是基于 Firefly 主题的个性化配置版本，包含以下优化：
 
 - 🚀 **优化部署配置**: 完善的 Cloudflare Pages 部署指南和一键部署按钮
-- 📖 **增强文档**: 添加详细的初始化向导 (INIT_GUIDE.md) 和 AI 开发文档 (CLAUDE.md)
-- 🖥️ **Web 初始化向导**: 首次访问自动跳转到可视化配置页面
+- 📖 **增强文档**: 添加详细的初始化指南 (INIT_GUIDE.md) 和 AI 开发文档 (CLAUDE.md)
+- 🧰 **初始化脚本**: `pnpm init-site` 交互式填写站点和个人信息
 - ⚙️ **个性化配置**: 根据个人偏好调整的主题色、字体和布局
 - 📝 **内容迁移**: 包含从 WordPress 迁移博客内容的完整教程
 
@@ -48,7 +48,7 @@
 
 ### 环境要求
 
-- Node.js ≥ 18
+- Node.js ≥ 22.12（推荐使用 `.node-version` 中的 24.12.0）
 - pnpm ≥ 9
 
 ### 本地开发部署
@@ -72,17 +72,13 @@
 
 3. **运行初始化脚本（首次配置必需）：**
 
-   **方法 1：Web 界面向导（推荐）**
-
-   部署后，首次访问你的博客网站，会自动跳转到初始化设置向导页面。按照向导填写信息，完成后下载配置文件并提交到 GitHub。
-
-   **方法 2：命令行脚本（本地开发）**
-
    ```bash
-   pnpm init
+   pnpm init-site
    ```
 
-   脚本会交互式地询问你的网站信息、个人信息和主题配置，自动完成个性化配置。
+   脚本会交互式地询问网站信息、个人信息和主题色，写入 `src/config/siteConfig.json` 和 `src/config/profileConfig.ts`。每一项直接回车都表示保持当前值，可以重复运行。也可以直接手动编辑这两个文件。
+
+   > ⚠️ 命令是 `pnpm init-site`，不是 `pnpm init`（后者是 pnpm 自带的、用来创建 package.json 的命令，不会运行本项目的脚本）。
 
    > 💡 **提示**: 查看 [INIT_GUIDE.md](./INIT_GUIDE.md) 获取详细的初始化指南
 
@@ -102,7 +98,7 @@
 - 拥有 Cloudflare 账号
 - 已登录 GitHub
 
-> ⚠️ **重要**: 部署后请立即运行 `pnpm init` 配置你的个性化信息！详见 [INIT_GUIDE.md](./INIT_GUIDE.md)
+> ⚠️ **重要**: 部署后请运行 `pnpm init-site`（或手动编辑配置文件）换成你自己的信息，提交后会自动重新部署。详见 [INIT_GUIDE.md](./INIT_GUIDE.md)
 
 #### 其他平台部署
 
@@ -121,7 +117,8 @@
 src/
 ├── config/
 │   ├── index.ts              # 配置索引文件
-│   ├── siteConfig.ts         # 站点基础配置
+│   ├── siteConfig.json       # 站点基础配置（标题、URL、主题色、页面开关等）
+│   ├── siteConfig.ts         # 合并 siteConfig.json 与字体配置后导出，一般不用改
 │   ├── profileConfig.ts      # 用户资料配置
 │   ├── commentConfig.ts      # 评论系统配置
 │   ├── announcementConfig.ts # 公告配置
@@ -129,7 +126,7 @@ src/
 │   ├── footerConfig.ts       # 页脚配置
 │   ├── FooterConfig.html     # 页脚HTML内容
 │   ├── expressiveCodeConfig.ts # 代码高亮配置
-│   ├── sakuraConfig.ts       # 樱花特效配置
+│   ├── effectsConfig.ts      # 动画特效配置（含樱花）
 │   ├── fontConfig.ts         # 字体配置
 │   ├── sidebarConfig.ts      # 侧边栏布局配置
 │   ├── navBarConfig.ts       # 导航栏配置
@@ -164,7 +161,7 @@ lang: jp      # 仅当文章语言与 `config.ts` 中的网站语言不同时需
 | Command                           | Action                            |
 |:----------------------------------|:----------------------------------|
 | `pnpm install` 并 `pnpm add sharp` | 安装依赖                              |
-| `pnpm init`                       | **运行初始化脚本配置个性化信息（首次使用必需）**      |
+| `pnpm init-site`                  | **运行初始化脚本配置个性化信息（首次使用必需）**      |
 | `pnpm dev`                        | 在 `localhost:4321` 启动本地开发服务器      |
 | `pnpm build`                      | 构建网站至 `./dist/`                   |
 | `pnpm preview`                    | 本地预览已构建的网站                        |

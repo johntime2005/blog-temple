@@ -51,14 +51,14 @@ src/content/posts/wordpress-import/
 
 ## 如何重新运行转换
 
-如果需要重新转换,运行以下命令:
+如果需要重新转换,运行以下命令(参数是 WordPress 导出文件的路径):
 
 ```bash
-node scripts/wordpress-to-markdown.js
+node scripts/wordpress-to-markdown.js /path/to/word_zipfdk_2025110611374200krq.sql
 ```
 
 该脚本会:
-1. 读取 `word_zipfdk_2025110611374200krq.sql` 文件
+1. 读取 WordPress 导出的 SQL 文件
 2. 提取所有已发布的文章
 3. 将 WordPress HTML 转换为 Markdown
 4. 生成文章文件到 `src/content/posts/wordpress-import/`
@@ -94,12 +94,7 @@ node scripts/wordpress-to-markdown.js
 
 ## 原始数据
 
-原始 WordPress SQL 导出文件保存在:
-```
-word_zipfdk_2025110611374200krq.sql
-```
-
-如需查看原始数据或重新转换,该文件将作为备份保留。
+原始 WordPress SQL 导出文件(`word_zipfdk_2025110611374200krq.sql`)含第三方服务凭据和个人信息,已移出仓库另行保存,不再提交;`.gitignore` 会忽略 `*.sql`。
 
 ---
 

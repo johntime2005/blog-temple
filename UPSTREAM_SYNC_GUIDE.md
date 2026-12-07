@@ -478,6 +478,36 @@ git commit -m "chore: 基于最新 upstream 重建，保留个性化配置"
 
 ---
 
+## 同步记录 - 2026-12-06
+
+审阅范围：上游 `7906ec46..5de25c40`（上次合并点 → 上游 v6.17.0，共 424 个提交）。按策略 1 手动挑选：能直接套用的用 `git diff-tree -p <提交> | git apply`，有冲突的逐文件三方合并（`git merge-file`）后人工调整。共移植 43 个提交。
+
+### 已移植
+
+- **安全与正确性**：`ef801642` noReferrer 通配符的正则注入；`080b8153` 生产构建保留 console.warn/error；`3fd2b779`、`fa9c5987` 删除 Layout 里无用的 banner 代码；`fcee670b` 更多标签链接走 `url()`；`2f2ea34f` 未分类文章的 aria-label；`53fad2d7` Profile 组件接收 class/style（侧栏的 showOnPostPage 对它之前不生效）。
+- **样式与交互修复**：导航栏 `35cd4691` `b0c3c816` `5ea9906a`；壁纸、水波纹与主内容定位 `11ed00d8` `f63e86ee` `3461d887` `35a53931` `1289c2ce` `66003c2a`；分页 `2a645f1a` `8ea63288` `5c901665`（`Pagination.astro` 本仓库从未改过，直接取上游 5c901665 时的版本）；相册 `c5ff5f30` `562e0081` `48890397`；分类栏滚轮 `0f2fab60`；悬浮目录裁剪 `ca61cd93`（本仓库的目录面板保留了标题栏，滚动区按 5rem 预留）；日历热力图 `55d44ac2`；视频间距 `a6590961`；行内代码空格 `994c0b8d`；spoiler 中的 emoji `27436b3f`；灯箱 SVG `11c2e981`；图表触控 `ffea25cd`、背景闪烁 `845a2ed0`、PlantUML 缩放模糊 `bfbfbf0e`（只取 PlantUML 部分）；admonition 内的图片 grid `239c79eb`。
+- **音乐与番组**：播放失败自动下一首 `1c5c1180`、误自动播放 `78b14870`；番组加载状态与封面 `72cad616` `01c4b90f` `0724e78e`。
+- **其他**：「最后活动」取 published/updated 较新者 `c05d6187`；分享海报优先用文章 author `dd48f0b2`。
+- **新功能（按本仓库约束改写）**：
+  - `dc01d46e` Schema.org 结构化数据：首页输出 WebSite + Person + Organization，`/about/` 输出 ProfilePage，文章页改为 BlogPosting + 作者 + 发布者 + 面包屑的 `@graph`（`src/utils/schema-utils.ts`、`schema-image.ts`）。og:image 沿用本仓库已有的处理，`generateOgImages` 不改。
+  - `3a6f9f5d` Atom 订阅（`/atom.xml`）和 `/llms.txt`：订阅源公共逻辑在 `src/utils/feed-utils.ts`。与上游的区别：只输出摘要（f87b1e48 因 Cloudflare 构建不稳定去掉了全文渲染，这里不引入 AstroContainer）；条目一律先过 `isPubliclyListed()`；llms.txt 另外排除 `seoNoIndex` 的文章，用 `_headers` 声明 UTF-8 而不是加 BOM；没有加 `/atom/` 介绍页。
+  - `e7b9e8f2` 底部悬浮歌词（`FloatingLyrics.astro`，`musicConfig.showFloatingLyrics` 开关），连同 MusicManager 里「切歌后丢弃过期歌词请求」的修复。
+
+### 未移植及原因
+
+- **与本仓库定制冲突或依赖上游重构**：壁纸/导航栏/布局的大规模重写；Merman 构建期 Mermaid 渲染（`957ca0b2` 依赖它，本仓库在客户端渲染）；Astro Font API（本仓库有自己的 FontManager）；Takumi OG 图；`7a80bcf0`（修的是上游重写后的 `computeGridColumns`，本仓库两侧都有组件，不会触发）；`75f059ce`（本仓库 PostCard 没有 `showNoTags`）；`fe53b80f` 页脚排版；`1a00bd3e` 模板默认侧栏配置。
+- **会改变文章 URL 或绕过可见性规则**：自定义 slug（URL 和加密密钥都由 `entry.id` 决定）；系列文章、wiki 链接（会把文章聚合到别的页面，需要先接入 `isPubliclyListed()`，目前也没用到）。
+- **用不到**：动态页/memos、VNDB、MyAnimeList、TMDB、沉浸式阅读、TabGroup（`704ff805`）、新 admonition 语法（本仓库用 rehype-callouts）、分页跳页（`62dc05bd`，目前只有 3 页）、樱花相关（`aca10492`，樱花已关闭）、韩语/西班牙语翻译、`e5c80659` 占位文件。
+- **需要你决定**：Twikoo 前端 1.7.12/1.7.13（`3ff35751` `453e3286`），前端版本应与 Twikoo 云函数一致，升级后端后再改 `commentConfig.ts` 的 `jsUrl`；GitHub 卡片构建期缓存（`522cf585`），会在构建时请求 GitHub API，目前只有教程和示例文章用到卡片；`230b0cf9` 的 `preload.visible` 会预取视口内所有链接，移动端流量开销大；`af8e98fd` 时区统一（本仓库日期工具已按 `siteConfig.timezone` 格式化，UTC+8 下纯日期不会漂移）；`b29e6867`（X-Frame-Options 改为 SAMEORIGIN，本仓库用更严格的 DENY）。
+- **依赖升级**（pnpm 12、Astro 7.4.13 等）：交给 dependabot 单独处理。
+
+### 验证
+
+- `biome ci ./src`：只剩 5 个既有错误（CategoryManager.svelte、Navbar.astro、friends.json、remark-obsidian-image.js、icon-bundle.ts）。
+- `astro check`、`pnpm test:unit`、`pnpm test:auth` 通过；用临时 fixture 文章构建，确认 RSS、Atom、llms.txt、sitemap、Pagefind、allPostMeta、后台静态页都不含隐藏文章，结构化数据是合法 JSON。
+
+---
+
 ## 📝 同步记录模板
 
 建议在每次同步后记录：

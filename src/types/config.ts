@@ -9,7 +9,6 @@ import type {
 } from "../constants/constants";
 
 export type SiteConfig = {
-	initialized?: boolean; // 是否已初始化
 	title: string;
 	subtitle: string;
 	site_url: string;
@@ -760,6 +759,7 @@ export type MusicPlayerConfig = {
 
 	// 是否显示歌词
 	showLyrics?: boolean;
+	showFloatingLyrics?: boolean; // 是否启用底部悬浮歌词
 
 	// 是否在导航栏显示音乐播放器
 	showInNavbar?: boolean;

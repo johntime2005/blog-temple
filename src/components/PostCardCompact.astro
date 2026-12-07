@@ -4,6 +4,7 @@ import { render } from "astro:content";
 import Icon from "@/components/common/Icon.astro";
 import I18nKey from "../i18n/i18nKey";
 import { i18n } from "../i18n/translation";
+import { getPostProtection } from "../utils/post-visibility";
 import { getTagUrl } from "../utils/url-utils";
 import PostMetadata from "./PostMeta.astro";
 
@@ -86,7 +87,12 @@ const { remarkPluginFrontmatter } = await render(entry);
 
     <!-- description -->
     <div class="transition text-75 mb-3 pr-4 line-clamp-2">
-      {description || remarkPluginFrontmatter.excerpt}
+      {
+        description ||
+          (getPostProtection(entry.data) === "none"
+            ? remarkPluginFrontmatter.excerpt
+            : i18n(I18nKey.postEncrypted))
+      }
     </div>
 
     <!-- tags -->

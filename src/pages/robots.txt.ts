@@ -8,7 +8,6 @@ Allow: /
 Disallow: /admin/
 Disallow: /api/
 Disallow: /auth/
-Disallow: /setup/
 Disallow: /login/
 
 Sitemap: ${new URL("sitemap-index.xml", import.meta.env.SITE).href}

@@ -4,6 +4,7 @@ import La51Analytics from "@components/analytics/La51Analytics.astro";
 import MicrosoftClarity from "@components/analytics/MicrosoftClarity.astro";
 import UmamiAnalytics from "@components/analytics/UmamiAnalytics.astro";
 import FancyboxManager from "@components/features/FancyboxManager.astro";
+import FloatingLyrics from "@components/features/FloatingLyrics.astro";
 import FontManager from "@components/features/FontManager.astro";
 import MusicManager from "@components/features/MusicManager.astro";
 import SakuraEffect from "@components/features/SakuraEffect.astro";
@@ -12,6 +13,7 @@ import ConfigCarrier from "@components/layout/ConfigCarrier.astro";
 import {
 	backgroundWallpaper,
 	expressiveCodeConfig,
+	musicPlayerConfig,
 	profileConfig,
 	siteConfig,
 } from "@/config";
@@ -23,7 +25,9 @@ import {
 } from "@/constants/constants";
 import { defaultFavicons } from "@/constants/icon";
 import type { Favicon } from "@/types/config";
-import { getDefaultBackground, isHomePage } from "@/utils/layout-utils";
+import { isHomePage } from "@/utils/layout-utils";
+import { getAuthorAvatarUrl, getSiteLogo } from "@/utils/schema-image";
+import { buildSiteGraph, toAbsoluteUrl } from "@/utils/schema-utils";
 import { url } from "@/utils/url-utils";
 
 import "@/styles/main.css";
@@ -45,7 +49,6 @@ interface Props {
 
 let {
 	title,
-	banner,
 	description,
 	lang,
 	setOGTypeArticle,
@@ -70,13 +73,6 @@ const navbarTransparentMode =
 // 判断是否应该显示顶部高光效果（只在full和semifull模式下显示）
 const shouldShowTopHighlight =
 	navbarTransparentMode === "full" || navbarTransparentMode === "semifull";
-
-if (!banner || typeof banner !== "string" || banner.trim() === "") {
-	banner = getDefaultBackground();
-}
-
-// TODO don't use post cover as banner for now
-banner = getDefaultBackground();
 
 const enableBanner = backgroundWallpaper.mode === "banner";
 
@@ -122,6 +118,21 @@ const robotsDirectives =
 				", ",
 			)
 		: null;
+
+// 首页的站点级结构化数据（Schema.org @graph：WebSite + Person + Organization），
+// 作者 Person 的 url 指向 /about/，image 用头像，Organization 的 logo 用导航栏 logo 或 favicon
+const siteGraph = isHomePageCheck
+	? buildSiteGraph({
+			site: siteConfig.site_url,
+			siteConfig,
+			profileConfig,
+			lang: siteLang,
+			authorUrl:
+				toAbsoluteUrl("/about/", siteConfig.site_url) ?? siteConfig.site_url,
+			avatarUrl: await getAuthorAvatarUrl(),
+			logo: await getSiteLogo(),
+		})
+	: null;
 
 // 使用固定的banner偏移量，position配置用于图片定位
 ---
@@ -196,6 +207,16 @@ const robotsDirectives =
       content={description || siteConfig.description || pageTitle}
     />
     {ogImageUrl && <meta name="twitter:image" content={ogImageUrl} />}
+
+    {
+      siteGraph && (
+        <script
+          is:inline
+          type="application/ld+json"
+          set:html={JSON.stringify(siteGraph)}
+        />
+      )
+    }
 
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="generator" content={Astro.generator} />
@@ -519,7 +540,7 @@ const robotsDirectives =
               mainContentWrapper.style.setProperty("margin-top", "0", "important");
             } else if (wallpaperMode === WALLPAPER_BANNER && !isHomePage) {
               // 桌面端横幅模式非首页：与首页相同定位（保留grid transform）
-              mainContentWrapper.style.setProperty("top", "calc(var(--banner-height) - 3rem)", "important");
+              mainContentWrapper.style.setProperty("top", "calc(var(--banner-height) - 3.5rem)", "important");
               mainContentWrapper.style.position = "";
               mainContentWrapper.style.zIndex = "";
               mainContentWrapper.style.setProperty("margin-top", "0", "important");
@@ -606,6 +627,12 @@ const robotsDirectives =
       title={profileConfig.name}
       href={`${Astro.site}rss.xml`}
     />
+    <link
+      rel="alternate"
+      type="application/atom+xml"
+      title={profileConfig.name}
+      href={`${Astro.site}atom.xml`}
+    />
 
     <!-- Font Manager -->
     <FontManager />
@@ -637,6 +664,9 @@ const robotsDirectives =
     <ConfigCarrier />
     <MusicManager />
     <slot />
+
+    <!-- 悬浮歌词：底部居中的歌词条（移动端一行），播放时出现，可点右侧 X 关闭 -->
+    {musicPlayerConfig.showFloatingLyrics !== false && <FloatingLyrics />}
 
 
 
@@ -1053,7 +1083,7 @@ function disableAnimation() {
 
       // 桌面端横幅模式：统一用banner高度定位，不改变grid transform
       if (!isMobileForBanner && currentMode === "banner" && mainEl) {
-        mainEl.style.setProperty("top", "calc(var(--banner-height) - 3rem)", "important");
+        mainEl.style.setProperty("top", "calc(var(--banner-height) - 3.5rem)", "important");
         mainEl.style.position = "";
         mainEl.style.zIndex = "";
         mainEl.style.setProperty("margin-top", "0", "important");
@@ -1246,7 +1276,7 @@ function disableAnimation() {
           }
           // 桌面端横幅模式：统一用banner高度定位，不改变grid transform
           if (visitDesktopMode === "banner") {
-            mainContentWrapper.style.setProperty("top", "calc(var(--banner-height) - 3rem)", "important");
+            mainContentWrapper.style.setProperty("top", "calc(var(--banner-height) - 3.5rem)", "important");
             mainContentWrapper.style.position = "";
             mainContentWrapper.style.zIndex = "";
             mainContentWrapper.style.setProperty("margin-top", "0", "important");
@@ -1332,7 +1362,7 @@ function disableAnimation() {
 
       // 桌面端横幅模式：统一用banner高度定位，不改变grid transform
       if (!isMobileForBanner && currentMode === "banner" && mainEl) {
-        mainEl.style.setProperty("top", "calc(var(--banner-height) - 3rem)", "important");
+        mainEl.style.setProperty("top", "calc(var(--banner-height) - 3.5rem)", "important");
         mainEl.style.position = "";
         mainEl.style.zIndex = "";
         mainEl.style.setProperty("margin-top", "0", "important");

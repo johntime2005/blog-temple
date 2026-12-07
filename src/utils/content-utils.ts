@@ -2,6 +2,11 @@ import { type CollectionEntry, getCollection } from "astro:content";
 import I18nKey from "@i18n/i18nKey";
 import { i18n } from "@i18n/translation";
 import { getCategoryUrl } from "@utils/url-utils";
+import {
+	findListedNeighbors,
+	isPostBuilt,
+	isPubliclyListed,
+} from "@/utils/post-visibility";
 
 /**
  * 获取所有类别配置的映射
@@ -31,29 +36,15 @@ export function shouldShowPost(
 ): boolean {
 	const { data } = post;
 
-	// 生产环境下过滤草稿
-	if (import.meta.env.PROD && data.draft === true) {
+	// 生产环境不生成页面的文章（草稿）任何地方都不显示
+	if (!isPostBuilt(data, import.meta.env.PROD)) {
 		return false;
 	}
 
-	// 根据可见性级别过滤
-	if (data.visibility === "private") {
-		return false; // private 完全不显示
-	}
-
-	// [NEW] Encrypted posts should NOT be shown in public lists (Home, Archive, Search, Widget)
-	// They will be loaded client-side for authorized users only.
-	if (data.encrypted && context !== "detail") {
+	// 详情页之外的位置只显示可公开列出的文章（unlisted、加密、非公开访问级别都不列出），
+	// 规则见 post-visibility.ts
+	if (context !== "detail" && !isPubliclyListed(data)) {
 		return false;
-	}
-
-	if (data.visibility === "unlisted" && context !== "detail") {
-		return false; // unlisted 只在详情页显示
-	}
-
-	// 根据访问级别过滤（未来可以扩展为基于用户权限）
-	if (data.accessLevel !== "public" && context !== "detail") {
-		return false; // 非公开内容只在详情页显示（如果用户有权限）
 	}
 
 	// 根据上下文过滤
@@ -89,9 +80,9 @@ export function shouldShowPost(
 
 // // Retrieve posts and sort them by publication date
 async function getRawSortedPosts(): Promise<CollectionEntry<"posts">[]> {
-	const allBlogPosts = await getCollection("posts", ({ data }) => {
-		return import.meta.env.PROD ? data.draft !== true : true;
-	});
+	const allBlogPosts = await getCollection("posts", ({ data }) =>
+		isPostBuilt(data, import.meta.env.PROD),
+	);
 
 	const sorted = allBlogPosts.sort((a, b) => {
 		// 1. 首先按自定义排序优先级（如果设置）
@@ -123,14 +114,17 @@ async function getRawSortedPosts(): Promise<CollectionEntry<"posts">[]> {
 export async function getSortedPosts(): Promise<CollectionEntry<"posts">[]> {
 	const sorted = await getRawSortedPosts();
 
-	for (let i = 1; i < sorted.length; i++) {
-		sorted[i].data.nextSlug = sorted[i - 1].id;
-		sorted[i].data.nextTitle = sorted[i - 1].data.title;
-	}
-	for (let i = 0; i < sorted.length - 1; i++) {
-		sorted[i].data.prevSlug = sorted[i + 1].id;
-		sorted[i].data.prevTitle = sorted[i + 1].data.title;
-	}
+	// 上一篇/下一篇只链接可公开列出的文章，避免在公开页面上泄漏隐藏文章的标题和地址
+	const neighbors = findListedNeighbors(sorted, (post) =>
+		isPubliclyListed(post.data),
+	);
+	sorted.forEach((post, i) => {
+		const { prev, next } = neighbors[i];
+		post.data.nextSlug = next?.id ?? "";
+		post.data.nextTitle = next?.data.title ?? "";
+		post.data.prevSlug = prev?.id ?? "";
+		post.data.prevTitle = prev?.data.title ?? "";
+	});
 
 	return sorted;
 }
@@ -213,9 +207,12 @@ export type Tag = {
 };
 
 export async function getTagList(): Promise<Tag[]> {
-	const allBlogPosts = await getCollection<"posts">("posts", ({ data }) => {
-		return import.meta.env.PROD ? data.draft !== true : true;
-	});
+	// 只统计可公开列出的文章，隐藏文章的标签不应出现在公开的标签列表里
+	const allBlogPosts = await getCollection<"posts">(
+		"posts",
+		({ data }) =>
+			isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
+	);
 
 	const countMap: { [key: string]: number } = {};
 	allBlogPosts.forEach((post: { data: { tags: string[] } }) => {
@@ -240,9 +237,12 @@ export type Category = {
 };
 
 export async function getCategoryList(): Promise<Category[]> {
-	const allBlogPosts = await getCollection<"posts">("posts", ({ data }) => {
-		return import.meta.env.PROD ? data.draft !== true : true;
-	});
+	// 只统计可公开列出的文章：计数要与归档页实际能看到的文章一致，也不暴露隐藏文章的分类
+	const allBlogPosts = await getCollection<"posts">(
+		"posts",
+		({ data }) =>
+			isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
+	);
 	const count: { [key: string]: number } = {};
 	allBlogPosts.forEach((post: { data: { category: string | null } }) => {
 		if (!post.data.category) {
@@ -423,13 +423,14 @@ export async function getRelatedPosts(
 	currentPost: CollectionEntry<"posts">,
 	maxCount = 5,
 ): Promise<PostForList[]> {
-	const allPosts = await getCollection<"posts">("posts", ({ data }) => {
-		return import.meta.env.PROD ? data.draft !== true : true;
-	});
+	const allPosts = await getCollection<"posts">("posts", ({ data }) =>
+		isPostBuilt(data, import.meta.env.PROD),
+	);
 
-	// 排除自身和加密文章
+	// 排除自身、密码保护文章和不可公开列出的文章（推荐位在公开页面上，不能露出隐藏文章）
 	const candidates = allPosts.filter(
-		(p) => p.id !== currentPost.id && !p.data.password,
+		(p) =>
+			p.id !== currentPost.id && !p.data.password && isPubliclyListed(p.data),
 	);
 
 	const currentTags = new Set<string>(currentPost.data.tags || []);

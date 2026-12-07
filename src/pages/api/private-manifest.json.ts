@@ -16,6 +16,7 @@
  */
 
 import { getCollection } from "astro:content";
+import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 import { encryptContent, hmacSha256 } from "@/utils/security";
 import { removeFileExtension } from "@/utils/url-utils";
 
@@ -25,18 +26,15 @@ export const prerender = true;
 const MANIFEST_SLUG = "system:private-manifest";
 
 export async function GET(): Promise<Response> {
-	const allPosts = await getCollection("posts", ({ data }) => {
-		return import.meta.env.PROD ? data.draft !== true : true;
-	});
+	const allPosts = await getCollection("posts", ({ data }) =>
+		isPostBuilt(data, import.meta.env.PROD),
+	);
 
-	// 站长可见的私密集合：private / 加密 / 非公开访问级别
+	// 站长可见的私密集合：生成了页面、但不能公开列出的文章
+	// （private / unlisted / 加密 / 非公开访问级别；草稿在生产环境不生成页面，不在此列）。
+	// /admin/ 静态页只带公开文章，其余文章由后台登录后解密本清单补全。
 	const privatePosts = allPosts
-		.filter(
-			({ data }) =>
-				data.visibility === "private" ||
-				data.encrypted === true ||
-				data.accessLevel !== "public",
-		)
+		.filter(({ data }) => !isPubliclyListed(data))
 		.sort((a, b) => b.data.published.getTime() - a.data.published.getTime())
 		.map((post) => ({
 			id: post.id,
@@ -50,6 +48,7 @@ export async function GET(): Promise<Response> {
 				visibility: post.data.visibility,
 				accessLevel: post.data.accessLevel,
 				encrypted: !!post.data.encrypted,
+				encryptionId: post.data.encryptionId || "",
 			},
 		}));
 

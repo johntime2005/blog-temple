@@ -11,6 +11,7 @@ import MainGridLayout from "@layouts/MainGridLayout.astro";
 import { getRelatedPosts, getSortedPosts } from "@utils/content-utils";
 import { encryptContent, hmacSha256 } from "@utils/security";
 import {
+	getCategoryUrl,
 	getFileDirFromPath,
 	getPostUrlBySlug,
 	removeFileExtension,
@@ -22,6 +23,7 @@ import { marked } from "marked";
 import AccessGuard from "@/components/auth/AccessGuard.svelte";
 import CoverImage from "@/components/common/CoverImage.astro";
 import EncryptedPostGuard from "@/components/EncryptedPostGuard.svelte";
+import EncryptedContent from "@/components/features/EncryptedContent.astro";
 import PostMetadata from "@/components/layout/PostMeta.astro";
 import RecommendedPost from "@/components/misc/RecommendedPost.astro";
 import SharePoster from "@/components/misc/SharePoster.svelte";
@@ -31,6 +33,22 @@ import { profileConfig } from "@/config/profileConfig";
 import { siteConfig } from "@/config/siteConfig";
 import { formatDateToYYYYMMDD } from "@/utils/date-utils";
 import { getApiUrlList, processCoverImageSync } from "@/utils/image-utils";
+import {
+	getPostProtection,
+	isPubliclyListed,
+	isSearchIndexable,
+} from "@/utils/post-visibility";
+import {
+	getAuthorAvatarUrl,
+	getSiteLogo,
+	toAbsoluteImageInfo,
+} from "@/utils/schema-image";
+import {
+	buildBreadcrumbList,
+	buildPersonEntity,
+	buildPublisherEntity,
+	toAbsoluteUrl,
+} from "@/utils/schema-utils";
 import { url } from "@/utils/url-utils";
 
 export async function getStaticPaths() {
@@ -51,11 +69,21 @@ const { Content, headings } = await render(entry);
 const { remarkPluginFrontmatter } = await render(entry);
 
 // Encryption Logic
+// 正文保护方式由 post-visibility.ts 统一判定。
+// visibility: private，以及想保护却没配全的情况（encrypted 缺 encryptionId、
+// accessLevel: restricted）一律按 "login" 处理：宁可只有站长能看，也不明文发布。
+const protection = getPostProtection(entry.data);
+const searchable = isSearchIndexable(entry.data);
 let encryptedContent = "";
-const isEncrypted = entry.data.encrypted && entry.data.encryptionId;
-const isMembersOnly = entry.data.accessLevel === "members-only";
 
-if (isEncrypted || isMembersOnly) {
+if (entry.data.encrypted === true && !entry.data.encryptionId) {
+	console.warn(
+		`[加密文章] ${entry.id} 设置了 encrypted: true 但缺少 encryptionId，` +
+			"无法用密码解锁，已改为仅站长登录或分享链接可读。",
+	);
+}
+
+if (protection === "kv-password" || protection === "login") {
 	// ⚠️ 这里绝不能再退回到硬编码的默认密钥。
 	// 密文会原样嵌进公开可访问的 HTML，一旦用众所周知的常量派生密钥，
 	// 任何人都能直接解出私密日记正文（等同于明文发布）。
@@ -152,35 +180,96 @@ if (posterAvatarUrl) {
 
 dayjs.extend(utc);
 
+// ── 结构化数据（Schema.org @graph）：文章 + 作者 + 发布者 + 面包屑 ──
+// 封面解析成绝对 URL（带宽高）；随机图 API、远程图片原样使用
+const coverImage =
+	(await toAbsoluteImageInfo(
+		processedImage,
+		getFileDirFromPath(entry.filePath || ""),
+		siteConfig.site_url,
+	)) ?? undefined;
+
+// 作者实体与首页、/about/ 共用同一个 @id（#person），文章的 author 只引用 @id
+const authorPerson = buildPersonEntity({
+	site: siteConfig.site_url,
+	profileConfig,
+	authorUrl:
+		toAbsoluteUrl("/about/", siteConfig.site_url) ?? siteConfig.site_url,
+	avatarUrl: await getAuthorAvatarUrl(),
+	description: profileConfig.bio,
+});
+
+const publisher = buildPublisherEntity({
+	site: siteConfig.site_url,
+	siteConfig,
+	logo: await getSiteLogo(),
+});
+
+const breadcrumbItems = [
+	{
+		name: i18n(I18nKey.home),
+		url: toAbsoluteUrl("/", siteConfig.site_url) ?? siteConfig.site_url,
+	},
+];
+if (entry.data.category) {
+	breadcrumbItems.push({
+		name: entry.data.category,
+		url:
+			toAbsoluteUrl(getCategoryUrl(entry.data.category), siteConfig.site_url) ??
+			siteConfig.site_url,
+	});
+}
+breadcrumbItems.push({ name: entry.data.title, url: Astro.url.toString() });
+
 const jsonLd = {
 	"@context": "https://schema.org",
-	"@type": "BlogPosting",
-	headline: entry.data.title,
-	description: entry.data.description || entry.data.title,
-	keywords: entry.data.tags,
-	author: {
-		"@type": "Person",
-		name: profileConfig.name,
-		url: Astro.site,
-	},
-	datePublished: formatDateToYYYYMMDD(entry.data.published),
-	inLanguage: entry.data.lang
-		? entry.data.lang.replace("_", "-")
-		: siteConfig.lang.replace("_", "-"),
-	// TODO include cover image here
+	"@graph": [
+		{
+			"@type": "BlogPosting",
+			headline: entry.data.title,
+			description: entry.data.description || entry.data.title,
+			keywords: entry.data.tags.length ? entry.data.tags.join(", ") : undefined,
+			author: { "@id": authorPerson["@id"] },
+			publisher: { "@id": publisher["@id"] },
+			...(coverImage
+				? {
+						image: {
+							"@type": "ImageObject",
+							url: coverImage.url,
+							contentUrl: coverImage.url,
+							...(coverImage.width ? { width: coverImage.width } : {}),
+							...(coverImage.height ? { height: coverImage.height } : {}),
+						},
+					}
+				: {}),
+			datePublished: entry.data.published.toISOString(),
+			...(entry.data.updated
+				? { dateModified: entry.data.updated.toISOString() }
+				: {}),
+			...(entry.data.category ? { articleSection: entry.data.category } : {}),
+			...(remarkPluginFrontmatter.words
+				? { wordCount: remarkPluginFrontmatter.words }
+				: {}),
+			mainEntityOfPage: { "@type": "WebPage", "@id": Astro.url.toString() },
+			url: Astro.url.toString(),
+			inLanguage: entry.data.lang
+				? entry.data.lang.replace("_", "-")
+				: siteConfig.lang.replace("_", "-"),
+		},
+		authorPerson,
+		publisher,
+		buildBreadcrumbList(breadcrumbItems),
+	],
 };
 
 const relatedPosts = await getRelatedPosts(entry, 5);
 
 // 搜索引擎索引控制：
 // 除了 frontmatter 中显式声明的 seoNoIndex / seoNoFollow，
-// 非公开（private / unlisted）、受限访问以及加密文章同样不应被索引，
+// 不能公开列出的文章（unlisted、受限访问、加密）同样不应被索引，
 // 因为它们要么刻意不对外暴露，要么爬虫只能取到一个空壳页面。
-const noIndex =
-	entry.data.seoNoIndex === true ||
-	entry.data.visibility !== "public" ||
-	entry.data.accessLevel !== "public" ||
-	entry.data.encrypted === true;
+// sitemap 也据此排除这些页面（见 astro.config.mjs）。
+const noIndex = entry.data.seoNoIndex === true || !isPubliclyListed(entry.data);
 const noFollow = entry.data.seoNoFollow === true;
 ---
 
@@ -195,7 +284,7 @@ const noFollow = entry.data.seoNoFollow === true;
   ogImage={posterCoverUrl || undefined}
   noIndex={noIndex}
   noFollow={noFollow}
-  headings={headings}
+  headings={protection === "none" ? headings : []}
   bannerPostMeta={bannerPostMeta}
 >
   <!-- KaTeX 按需加载 - 仅在文章页面 -->
@@ -265,7 +354,7 @@ const noFollow = entry.data.seoNoFollow === true;
       <!-- title -->
       <div class="relative onload-animation">
         <div
-          data-pagefind-body
+          data-pagefind-body={searchable ? "" : undefined}
           data-pagefind-weight="10"
           data-pagefind-meta="title"
           class="transition w-full block font-bold mb-3
@@ -315,22 +404,39 @@ const noFollow = entry.data.seoNoFollow === true;
       <!-- Access Control & Encryption Guards -->
 
       {
-        entry.data.encrypted && entry.data.encryptionId ? (
+        protection === "kv-password" ? (
           <EncryptedPostGuard
             client:load
             encryptionId={entry.data.encryptionId}
             postSlug={entry.id}
             encryptedContent={encryptedContent}
           />
-        ) : entry.data.accessLevel === "members-only" ? (
+        ) : protection === "login" ? (
           <AccessGuard
             client:load
-            accessLevel={entry.data.accessLevel}
+            accessLevel={
+              entry.data.accessLevel !== "public"
+                ? entry.data.accessLevel
+                : "members-only"
+            }
             postSlug={entry.id}
             encryptedContent={encryptedContent}
           />
+        ) : protection === "inline-password" ? (
+          <EncryptedContent
+            password={entry.data.password}
+            slug={entry.id}
+            hint={entry.data.passwordHint}
+          >
+            <Markdown class="mb-6 markdown-content">
+              <Content />
+            </Markdown>
+          </EncryptedContent>
         ) : (
-          <Markdown class="mb-6 markdown-content onload-animation">
+          <Markdown
+            class="mb-6 markdown-content onload-animation"
+            searchable={searchable}
+          >
             <Content />
           </Markdown>
         )
@@ -360,7 +466,7 @@ const noFollow = entry.data.seoNoFollow === true;
                     <SharePoster
                       client:load
                       title={entry.data.title}
-                      author={profileConfig.name}
+                      author={entry.data.author || profileConfig.name}
                       description={entry.data.description || entry.data.title}
                       pubDate={formatDateToYYYYMMDD(entry.data.published)}
                       coverImage={posterCoverUrl}
@@ -510,5 +616,6 @@ const noFollow = entry.data.seoNoFollow === true;
   <RecommendedPost relatedPosts={relatedPosts} currentPostId={entry.id} />
 
   <!-- 评论 -->
-  {entry.data.comment && !entry.data.password && <Comment post={entry} />}
+  {/* 受保护文章不加载评论：评论区对任何访客可见，会绕过正文的访问控制 */}
+  {entry.data.comment && protection === "none" && <Comment post={entry} />}
 </MainGridLayout>

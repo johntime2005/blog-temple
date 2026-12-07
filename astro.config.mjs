@@ -1,4 +1,7 @@
 import { setMaxListeners } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import cloudflare from "@astrojs/cloudflare";
 import mdx from "@astrojs/mdx";
 import sitemap from "@astrojs/sitemap";
@@ -63,6 +66,33 @@ const adapter = process.env.CF_WORKERS
 			configPath: cloudflareConfigPath,
 		})
 	: undefined;
+
+// sitemap 不收录带 noindex 的页面：unlisted、加密、受限访问的文章（判定见
+// src/utils/post-visibility.ts），以及 seoNoIndex 文章和其他 noindex 页面。
+// 插件只把 URL 交给 filter，所以直接读构建产物里的 <meta name="robots">，
+// 「哪些页面 noindex」就只在页面里实现一次。sitemap 在 astro:build:done 阶段生成，
+// 此时页面已写入 dist/（无适配器）或 dist/client/（CF_WORKERS 模式）。
+const buildOutputDirs = [
+	fileURLToPath(new URL("./dist/", import.meta.url)),
+	fileURLToPath(new URL("./dist/client/", import.meta.url)),
+];
+
+function isNoIndexPage(pageUrl) {
+	const pathname = decodeURIComponent(new URL(pageUrl).pathname);
+	for (const dir of buildOutputDirs) {
+		const file = join(dir, pathname, "index.html");
+		if (!existsSync(file)) continue;
+		const html = readFileSync(file, "utf8");
+		const headEnd = html.indexOf("</head>");
+		const head = headEnd === -1 ? html : html.slice(0, headEnd);
+		return (head.match(/<meta\b[^>]*>/gi) ?? []).some(
+			(tag) =>
+				/\bname=["']?robots["']?[\s/>]/i.test(tag) &&
+				/\bcontent=["'][^"']*\bnoindex\b/i.test(tag),
+		);
+	}
+	return false;
+}
 
 // https://astro.build/config
 export default defineConfig({
@@ -201,6 +231,10 @@ export default defineConfig({
 		svelte(),
 		sitemap({
 			filter: (page) => {
+				if (isNoIndexPage(page)) {
+					return false;
+				}
+
 				// 根据页面开关配置过滤sitemap
 				const url = new URL(page);
 				const pathname = url.pathname;
@@ -217,7 +251,7 @@ export default defineConfig({
 				if (pathname === "/bangumi/" && !siteConfig.pages.bangumi) {
 					return false;
 				}
-				if (pathname === "/gallery/" && !siteConfig.pages.gallery) {
+				if (pathname.startsWith("/gallery/") && !siteConfig.pages.gallery) {
 					return false;
 				}
 
@@ -301,8 +335,10 @@ export default defineConfig({
 			minify: "esbuild",
 			esbuildOptions: {
 				minify: true,
-				// 移除 console.log 和 debugger
-				drop: ["console", "debugger"],
+				// 删除 debugger 语句；console.log / console.debug 无副作用，未使用返回值时会被 dead code elimination 移除，
+				// console.warn / console.error 保留，确保生产环境出错时仍有日志可查
+				drop: ["debugger"],
+				pure: ["console.log", "console.debug"],
 			},
 			rollupOptions: {
 				onwarn(warning, warn) {
@@ -323,3 +359,4 @@ export default defineConfig({
 		},
 	},
 });
+

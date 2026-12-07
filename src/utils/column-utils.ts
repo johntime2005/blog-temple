@@ -1,5 +1,6 @@
 import type { CollectionEntry } from "astro:content";
 import type { Category } from "@/types/admin";
+import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 
 /**
  * 获取文章所属的所有栏目
@@ -109,12 +110,10 @@ export async function getPostsByColumn(
 ): Promise<CollectionEntry<"posts">[]> {
 	const { getCollection } = await import("astro:content");
 
-	// 获取所有文章
+	// 获取所有文章：栏目页是公开列表，默认只收可公开列出的文章
 	const allPosts = await getCollection("posts", ({ data }) => {
-		if (!options.includeHidden && import.meta.env.PROD) {
-			return data.draft !== true;
-		}
-		return true;
+		if (options.includeHidden) return true;
+		return isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data);
 	});
 
 	// 过滤属于该栏目的文章

@@ -3,14 +3,17 @@ import { getCollection } from "astro:content";
 import PostCard from "@/components/PostCard.astro";
 import MainGridLayout from "@/layouts/MainGridLayout.astro";
 import { isPostInColumn } from "@/utils/column-utils";
+import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 import { getPostUrlBySlug } from "@/utils/url-utils";
 
 // 获取所有教程文章
 // 方式1：使用栏目系统（推荐）- 匹配 category 为 "博客教程"、"博客指南"、"文章示例" 的文章
 // 方式2：或者在 tutorials 目录下的文章
-const allPosts = await getCollection("posts", ({ data }) => {
-	return import.meta.env.PROD ? data.draft !== true : true;
-});
+const allPosts = await getCollection(
+	"posts",
+	({ data }) =>
+		isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
+);
 
 // 定义教程相关的栏目/分类
 const tutorialCategories = ["博客教程", "博客指南", "文章示例"];

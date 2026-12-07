@@ -33,7 +33,7 @@
 - ✅ 所有响应添加安全头
 
 **修改的文件**：
-- `src/pages/api/generate-config.ts` - 配置生成 API
+- `src/pages/api/generate-config.ts` - 配置生成 API（已随 `/setup/` 向导一起删除）
 
 ---
 
@@ -192,23 +192,7 @@ curl "https://blog.johntime.top/auth/callback?code=test123"
 
 ### 2. API 端点测试
 
-```bash
-# 测试 1：请求体过大（应该返回 413）
-curl -X POST "https://blog.johntime.top/api/generate-config" \
-  -H "Content-Type: application/json" \
-  -d "$(python3 -c 'print("a" * 20000)')"
-
-# 测试 2：跨域请求（应该返回 403）
-curl -X POST "https://blog.johntime.top/api/generate-config" \
-  -H "Origin: https://evil.com" \
-  -H "Content-Type: application/json" \
-  -d '{"siteInfo":{}}'
-
-# 测试 3：无效的 JSON（应该返回 400）
-curl -X POST "https://blog.johntime.top/api/generate-config" \
-  -H "Content-Type: application/json" \
-  -d "invalid json"
-```
+原来这里测试的 `/api/generate-config`（`/setup/` 初始化向导的配置生成接口）已随向导一起删除，不再需要测试。
 
 ### 3. 删除的端点测试
 

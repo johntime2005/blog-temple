@@ -4,9 +4,11 @@ import "@fontsource-variable/jetbrains-mono";
 
 interface Props {
 	class: string;
+	/** 是否让 Pagefind 收录这段正文（默认收录）。不可公开列出的文章传 false */
+	searchable?: boolean;
 }
-const className = Astro.props.class;
+const { class: className, searchable = true } = Astro.props;
 ---
-<div data-pagefind-body class={`prose dark:prose-invert prose-base max-w-none! custom-md ${className}`}>
+<div data-pagefind-body={searchable ? "" : undefined} class={`prose dark:prose-invert prose-base max-w-none! custom-md ${className}`}>
     <slot/>
 </div>

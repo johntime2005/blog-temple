@@ -6,9 +6,9 @@
 # Firefly
 > A Fresh and Beautiful Astro Static Blog Theme Template
 >
-> ![Node.js >= 22](https://img.shields.io/badge/node.js-%3E%3D22-brightgreen)
+> ![Node.js >= 22.12](https://img.shields.io/badge/node.js-%3E%3D22.12-brightgreen)
 ![pnpm >= 9](https://img.shields.io/badge/pnpm-%3E%3D9-blue)
-![Astro](https://img.shields.io/badge/Astro-6.4.4-orange)
+![Astro](https://img.shields.io/badge/Astro-7.1.6-orange)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9.2-blue)
 >
 > [![Stars](https://img.shields.io/github/stars/CuteLeaf/Firefly?style=social)](https://github.com/CuteLeaf/Firefly/stargazers)
@@ -90,7 +90,7 @@ If you have useful features and optimizations, please submit a [Pull Request](ht
 
 ### Requirements
 
-- Node.js ≥ 22
+- Node.js ≥ 22.12 (24.12.0 from `.node-version` recommended)
 - pnpm ≥ 9
 
 ### Local Development
@@ -117,7 +117,8 @@ If you have useful features and optimizations, please submit a [Pull Request](ht
    ```
 
 4. **Configure blog:**
-   - Edit configuration files in `src/config/` directory to customize blog settings
+   - Run `pnpm init-site` to set the site URL, title, profile and theme color interactively (press Enter to keep a current value). It writes `src/config/siteConfig.json` and `src/config/profileConfig.ts`.
+   - Or edit the configuration files in the `src/config/` directory directly
 
 5. **Start development server:**
    ```bash
@@ -148,11 +149,12 @@ If you have useful features and optimizations, please submit a [Pull Request](ht
 
 ### Setting Website Language
 
-To set the default language for your blog, edit the `src/config/siteConfig.ts` file:
+To set the default language for your blog, edit `lang` in `src/config/siteConfig.json`:
 
-```typescript
-// Define site language
-const SITE_LANG = "zh_CN";
+```json
+{
+	"lang": "zh_CN"
+}
 ```
 
 **Supported language codes:**
@@ -168,7 +170,8 @@ const SITE_LANG = "zh_CN";
 src/
 ├── config/
 │   ├── index.ts              # Configuration index file
-│   ├── siteConfig.ts         # Site basic configuration
+│   ├── siteConfig.json       # Site basic configuration (title, URL, theme color, page switches...)
+│   ├── siteConfig.ts         # Merges siteConfig.json with the font config; usually no need to edit
 │   ├── backgroundWallpaper.ts # Background wallpaper configuration
 │   ├── profileConfig.ts      # User profile configuration
 │   ├── commentConfig.ts      # Comment system configuration

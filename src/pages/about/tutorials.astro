@@ -2,11 +2,14 @@
 import { getCollection } from "astro:content";
 import PostCard from "@components/PostCard.astro";
 import MainGridLayout from "@layouts/MainGridLayout.astro";
+import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 
-// 获取所有tutorials目录下的教程文章
-const allPosts = await getCollection("posts", ({ data }) => {
-	return !data.draft;
-});
+// 获取所有tutorials目录下的教程文章（公开列表，只收可公开列出的文章）
+const allPosts = await getCollection(
+	"posts",
+	({ data }) =>
+		isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
+);
 
 // 过滤出 tutorials 目录下的文章
 const allTutorials = allPosts.filter((post) => {

@@ -22,6 +22,9 @@ export const musicPlayerConfig: MusicPlayerConfig = {
 	// 是否显启用歌词
 	showLyrics: true,
 
+	// 是否启用底部悬浮歌词（桌面端三行、移动端一行；播放时出现，可手动关闭，重新播放后再次展示）
+	showFloatingLyrics: true,
+
 	// Meting API 配置
 	meting: {
 		// Meting API 地址

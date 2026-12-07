@@ -1,5 +1,7 @@
 # build output
 dist/
+# scripts/sync-public.js 本地运行时的默认输出目录（公开模板仓库的整仓副本）
+dist-public/
 
 # generated types
 .astro/
@@ -49,3 +51,8 @@ diary-temp/
 .backups/
 tests/.wrangler-state/
 .playwright-mcp/
+
+# 数据库导出（含凭据和个人信息），不要提交；scripts/sync-public.js 也会跳过
+*.sql
+*.sql.gz
+*.dump

@@ -23,6 +23,7 @@ export interface PrivatePostMeta {
 		visibility: string;
 		accessLevel?: string;
 		encrypted?: boolean;
+		encryptionId?: string;
 	};
 }
 

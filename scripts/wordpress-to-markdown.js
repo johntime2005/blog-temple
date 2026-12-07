@@ -351,11 +351,17 @@ draft: false
  * 主函数
  */
 function main() {
-	const sqlFilePath = path.join(
-		__dirname,
-		"..",
-		"word_zipfdk_2025110611374200krq.sql",
-	);
+	// 导出文件含凭据和个人信息，已移出仓库：用第一个参数传入它的路径
+	const sqlFilePath = process.argv[2]
+		? path.resolve(process.argv[2])
+		: path.join(__dirname, "..", "word_zipfdk_2025110611374200krq.sql");
+	if (!fs.existsSync(sqlFilePath)) {
+		console.error(`找不到 WordPress 导出文件：${sqlFilePath}`);
+		console.error(
+			"用法：node scripts/wordpress-to-markdown.js <导出的 .sql 文件路径>",
+		);
+		process.exit(1);
+	}
 	const outputDir = path.join(
 		__dirname,
 		"..",
