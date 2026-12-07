@@ -33,7 +33,7 @@ import {
 	timingSafeEqual,
 	verifySignedState,
 } from "../_lib/session";
-import { sanitizeRedirect } from "./login";
+import { resolveOAuthRedirectUri, sanitizeRedirect } from "./login";
 
 interface GitHubTokenResponse {
 	access_token?: string;
@@ -229,7 +229,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 			stateCheck.data?.r || getCookie(request, REDIRECT_COOKIE) || "/",
 		);
 		const returnOrigin =
-			sanitizeReturnOrigin(stateCheck.data?.o, env) || url.origin;
+			sanitizeReturnOrigin(stateCheck.data?.o, env) ||
+			new URL(resolveOAuthRedirectUri(env)).origin;
 		const redirectUrl = `${returnOrigin}${redirectPath}`;
 
 		const headers = new Headers();

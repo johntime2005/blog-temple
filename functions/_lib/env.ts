@@ -36,7 +36,7 @@ export interface Env {
 	SITE_SECRET?: string;
 	/** 站长的 GitHub 用户名（管理员判定）；未设置时回退 GITHUB_OWNER */
 	GITHUB_OWNER_USERNAME?: string;
-	/** 可选：显式指定 OAuth 回调地址，默认 origin + /auth/callback/ */
+	/** 可选：显式指定 OAuth 回调地址，默认使用博客公开域名 */
 	GITHUB_REDIRECT_URI?: string;
 	/** 可选：登录回跳域名白名单（逗号分隔），默认主站 + 国内加速站 */
 	ALLOWED_ORIGINS?: string;

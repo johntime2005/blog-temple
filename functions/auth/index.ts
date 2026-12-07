@@ -24,5 +24,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 	const qs = params.toString();
 	const target = `/auth/login/${qs ? `?${qs}` : ""}`;
 
-	return Response.redirect(new URL(target, url.origin).toString(), 302);
+	return new Response(null, {
+		status: 302,
+		headers: { Location: target, "Cache-Control": "no-store" },
+	});
 };

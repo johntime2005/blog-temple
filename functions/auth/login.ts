@@ -2,7 +2,7 @@
  * GET /auth/login — GitHub OAuth 授权入口
  *
  * 生成 HMAC 签名的 state（CSRF 防护）写入 httpOnly cookie，
- * 然后 302 跳转 GitHub 授权页。回调地址默认 origin + /auth/callback/，
+ * 然后 302 跳转 GitHub 授权页。回调地址默认使用博客公开域名，
  * 可用 GITHUB_REDIRECT_URI 覆盖（必须与 GitHub OAuth App 配置一致）。
  */
 
@@ -18,6 +18,13 @@ import {
 } from "../_lib/session";
 
 const STATE_COOKIE_TTL = 600; // 10 分钟，与 state 时效一致
+const DEFAULT_OAUTH_CALLBACK = "https://blog.johntime.top/auth/callback/";
+
+export function resolveOAuthRedirectUri(
+	env: Pick<Env, "GITHUB_REDIRECT_URI">,
+): string {
+	return env.GITHUB_REDIRECT_URI || DEFAULT_OAUTH_CALLBACK;
+}
 
 /** 只允许站内相对路径，防 open redirect */
 export function sanitizeRedirect(raw: string | null): string {
@@ -50,19 +57,18 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
 	const url = new URL(request.url);
 	const redirectTarget = sanitizeRedirect(url.searchParams.get("redirect"));
+	const redirectUri = resolveOAuthRedirectUri(env);
 	// 登录发起域：跨域发起（如国内加速站，其 /auth/* 不经反代）由前端用
 	// ?from= 显式传入；同域/反代场景从请求头推导。全部经白名单校验，
 	// 并随 HMAC 签名写入 state——回调域拿不到发起域 Cookie，回跳信息只能随 state 走
 	const returnOrigin =
 		sanitizeReturnOrigin(url.searchParams.get("from"), env) ||
 		resolveRequestOrigin(request, env) ||
-		url.origin;
+		new URL(redirectUri).origin;
 	const state = await createSignedState(clientSecret, {
 		o: returnOrigin,
 		r: redirectTarget,
 	});
-
-	const redirectUri = env.GITHUB_REDIRECT_URI || `${url.origin}/auth/callback/`;
 
 	const authUrl = new URL("https://github.com/login/oauth/authorize");
 	authUrl.searchParams.set("client_id", clientId);
@@ -71,7 +77,10 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 	authUrl.searchParams.set("scope", "repo");
 	authUrl.searchParams.set("state", state);
 
-	const headers = new Headers({ Location: authUrl.toString() });
+	const headers = new Headers({
+		Location: authUrl.toString(),
+		"Cache-Control": "no-store",
+	});
 	headers.append(
 		"Set-Cookie",
 		serializeCookie(STATE_COOKIE, state, STATE_COOKIE_TTL),
