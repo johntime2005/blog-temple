@@ -52,6 +52,10 @@ diary-temp/
 tests/.wrangler-state/
 .playwright-mcp/
 
+# 只用 pnpm。Cloudflare Pages 检测到 bun 的锁文件会改用 bun 安装依赖，和 pnpm-lock.yaml 不一致就会构建失败
+bun.lock
+bun.lockb
+
 # 数据库导出（含凭据和个人信息），不要提交；scripts/sync-public.js 也会跳过
 *.sql
 *.sql.gz
