@@ -1,463 +1,585 @@
 ---
-import MessageBox from "@/components/common/PioMessageBox.astro";
+/**
+ * Spine 看板娘：模型 + 头顶的对话气泡 + 悬停菜单（表情、聊天、休眠）+ AI 聊天框。
+ * 交互逻辑在 src/utils/kanban.ts，配置在 src/config/pioConfig.ts 的 spineModelConfig，
+ * 聊天后端在 functions/api/kanban/chat.ts。
+ *
+ * 这个组件放在 Swup 容器之外（MainGridLayout.astro），换页时不会被替换。
+ */
+import { Icon } from "astro-icon/components";
 import { spineModelConfig } from "@/config/pioConfig";
+import I18nKey from "@/i18n/i18nKey";
+import { i18n } from "@/i18n/translation";
+import type { KanbanClientConfig } from "@/utils/kanban";
 import { url } from "@/utils/url-utils";
+
+const config = spineModelConfig;
+const corner = config.position.corner;
+const horizontal = corner.includes("right") ? "right" : "left";
+const vertical = corner.includes("top") ? "top" : "bottom";
+const chat = config.chat?.enable ? config.chat : null;
+const emotions = config.emotions ?? [];
+
+const clientConfig: KanbanClientConfig = {
+	model: {
+		skeleton: url(config.model.path),
+		atlas: url(config.model.path.replace(/\.json$/, ".atlas")),
+	},
+	// 运行时和样式用站内副本（public/pio/static/），不走 unpkg 等第三方 CDN：
+	// 国内访问 unpkg 经常很慢，又不是直接失败，看板娘要很久才出现
+	runtime: {
+		js: url("/pio/static/spine-player.min.js"),
+		css: url("/pio/static/spine-player.min.css"),
+	},
+	viewport: config.viewport,
+	breakpoint: config.responsive?.hideOnMobile
+		? (config.responsive.mobileBreakpoint ?? 768)
+		: 0,
+	click: {
+		animations: config.interactive?.enabled
+			? (config.interactive.clickAnimations ?? [])
+			: [],
+		messages: config.interactive?.enabled
+			? (config.interactive.clickMessages ?? [])
+			: [],
+	},
+	emotions,
+	speech: {
+		enable: config.speech?.enable ?? false,
+		lines: config.speech?.lines ?? [],
+		interval: config.speech?.interval ?? 12000,
+		displayTime: config.interactive?.messageDisplayTime ?? 3000,
+	},
+	chat: chat
+		? {
+				endpoint: url(chat.endpoint ?? "/api/kanban/chat"),
+				articleComment: chat.articleComment ?? false,
+				name: chat.name ?? "",
+				greeting: chat.greeting ?? "",
+				thinking: chat.thinking ?? "……",
+				errors: {
+					rateLimited: chat.errors?.rateLimited ?? "",
+					unavailable: chat.errors?.unavailable ?? "",
+					network: chat.errors?.network ?? "",
+				},
+			}
+		: null,
+};
+
+const rootStyle = [
+	`${horizontal}: ${config.position.offsetX ?? 0}px`,
+	`${vertical}: ${config.position.offsetY ?? 0}px`,
+	`--kanban-width: ${config.size.width ?? 230}px`,
+	`--kanban-height: ${config.size.height ?? 272}px`,
+	`--kanban-z: ${config.zIndex ?? 1000}`,
+	`--kanban-opacity: ${config.opacity ?? 1}`,
+].join("; ");
 ---
 
-<!-- Spine Web Player CSS 将在 script 中动态加载 -->{
-  spineModelConfig.enable && (
-    <div
-      id="spine-model-container"
-      style={`
-      position: fixed;
-      ${spineModelConfig.position.corner.includes("right") ? "right" : "left"}: ${spineModelConfig.position.offsetX}px;
-      ${spineModelConfig.position.corner.includes("top") ? "top" : "bottom"}: ${spineModelConfig.position.offsetY}px;
-      width: ${spineModelConfig.size.width}px;
-      height: ${spineModelConfig.size.height}px;
-      pointer-events: auto;
-      z-index: 1000;
-    `}
-    >
-      <div id="spine-player-container" style="width: 100%; height: 100%;" />
-      <div id="spine-error" style="display: none;" />
-    </div>
-  )
+{
+	config.enable && (
+		<>
+			<div
+				id="kanban"
+				class="kanban"
+				data-corner={corner}
+				data-config={JSON.stringify(clientConfig)}
+				style={rootStyle}
+				hidden
+			>
+				<button
+					type="button"
+					class="kanban-speech"
+					data-kanban-action="speech"
+					hidden
+				>
+					<span class="kanban-speech-text" aria-live="polite" />
+				</button>
+
+				<div class="kanban-stage">
+					<div class="kanban-player" aria-hidden="true" />
+					<button
+						type="button"
+						class="kanban-hit"
+						data-kanban-action="poke"
+						aria-label={chat?.name || "Kanban"}
+					/>
+					<div class="kanban-menu" role="toolbar">
+						{emotions.length > 0 && (
+							<button
+								type="button"
+								data-kanban-action="expressions"
+								title={i18n(I18nKey.kanbanExpressions)}
+								aria-label={i18n(I18nKey.kanbanExpressions)}
+								aria-haspopup="true"
+								aria-expanded="false"
+							>
+								<Icon name="material-symbols:mood-outline-rounded" />
+							</button>
+						)}
+						{chat && (
+							<button
+								type="button"
+								data-kanban-action="chat"
+								title={i18n(I18nKey.kanbanChat)}
+								aria-label={i18n(I18nKey.kanbanChat)}
+								aria-haspopup="dialog"
+								aria-expanded="false"
+							>
+								<Icon name="material-symbols:chat-bubble-outline-rounded" />
+							</button>
+						)}
+						<button
+							type="button"
+							data-kanban-action="sleep"
+							title={i18n(I18nKey.kanbanSleep)}
+							aria-label={i18n(I18nKey.kanbanSleep)}
+						>
+							<Icon name="material-symbols:bedtime-outline-rounded" />
+						</button>
+					</div>
+				</div>
+
+				{emotions.length > 0 && (
+					<div
+						class="kanban-panel kanban-expressions"
+						role="group"
+						aria-label={i18n(I18nKey.kanbanExpressions)}
+						hidden
+					>
+						{emotions.map((item) => (
+							<button type="button" data-emotion={item.emotion}>
+								{item.label}
+							</button>
+						))}
+					</div>
+				)}
+
+				{chat && (
+					<section
+						class="kanban-panel kanban-chat"
+						role="dialog"
+						aria-label={`${i18n(I18nKey.kanbanChat)} · ${chat.name ?? ""}`}
+						hidden
+					>
+						<header class="kanban-chat-header">
+							<span>{chat.name}</span>
+							<button
+								type="button"
+								data-kanban-action="close-chat"
+								title={i18n(I18nKey.kanbanClose)}
+								aria-label={i18n(I18nKey.kanbanClose)}
+							>
+								<Icon name="material-symbols:close-rounded" />
+							</button>
+						</header>
+						<ol class="kanban-chat-log" aria-live="polite" />
+						<form class="kanban-chat-form">
+							<textarea
+								rows="2"
+								maxlength="300"
+								placeholder={i18n(I18nKey.kanbanChatPlaceholder)}
+								aria-label={i18n(I18nKey.kanbanChatPlaceholder)}
+							/>
+							<button
+								type="submit"
+								title={i18n(I18nKey.kanbanSend)}
+								aria-label={i18n(I18nKey.kanbanSend)}
+								disabled
+							>
+								<Icon name="material-symbols:send-rounded" />
+							</button>
+						</form>
+						<p class="kanban-chat-note">{i18n(I18nKey.kanbanChatDisclaimer)}</p>
+					</section>
+				)}
+			</div>
+
+			<button
+				type="button"
+				id="kanban-wake"
+				class="kanban-wake"
+				data-corner={corner}
+				hidden
+			>
+				<Icon name="material-symbols:wb-sunny-outline-rounded" />
+				<span>{i18n(I18nKey.kanbanWake)}</span>
+			</button>
+		</>
+	)
 }
 
-<!-- 引入消息框组件 -->
-<MessageBox />
+<script>
+	import { initKanban } from "@/utils/kanban";
 
-<script is:inline define:vars={{ spineModelConfig, modelPath: url(spineModelConfig.model.path), atlasPath: url(spineModelConfig.model.path.replace(".json", ".atlas")), cssPath: url("/pio/static/spine-player.min.css"), jsPath: url("/pio/static/spine-player.min.js") }}>
-  // 动态加载 Spine CSS（带本地备用）
-  function loadSpineCSS() {
-    if (!spineModelConfig.enable) return;
-
-    // 检查是否已经加载
-    const existingLink = document.querySelector('link[href*="spine-player"]');
-    if (existingLink) return;
-
-    // 首先尝试加载 CDN CSS
-    const cdnLink = document.createElement("link");
-    cdnLink.rel = "stylesheet";
-    cdnLink.href =
-      "https://unpkg.com/@esotericsoftware/spine-player@4.2.*/dist/spine-player.min.css";
-
-    // 监听加载失败事件，自动回退到本地文件
-    cdnLink.onerror = function () {
-      console.warn("⚠️ Spine CSS CDN failed, trying local fallback...");
-
-      // 移除失败的 CDN link
-      if (cdnLink.parentNode) {
-        cdnLink.parentNode.removeChild(cdnLink);
-      }
-
-      // 创建本地备用 CSS link
-      const localLink = document.createElement("link");
-      localLink.rel = "stylesheet";
-      localLink.href = cssPath;
-      localLink.onerror = function () {
-        console.error("❌ Failed to load Spine CSS");
-      };
-
-      document.head.appendChild(localLink);
-    };
-
-    document.head.appendChild(cdnLink);
-  }
-
-  // 消息框功能已移至公共组件 MessageBox.astro
-  let isClickProcessing = false; // 防止重复点击的标志
-  let lastClickTime = 0; // 记录最后一次点击时间
-
-  // 全局变量，防止重复初始化
-  window.spineModelInitialized = window.spineModelInitialized || false;
-  window.spinePlayerInstance = window.spinePlayerInstance || null;
-
-  // 消息显示函数 - 使用公共消息框组件
-  function showMessage(message) {
-    // 使用公共消息框组件
-    if (window.showModelMessage) {
-      window.showModelMessage(message, {
-        containerId: "spine-model-container",
-        displayTime: spineModelConfig.interactive.messageDisplayTime || 3000
-      });
-    }
-  }
-
-  // 更新响应式显示
-  function updateResponsiveDisplay() {
-    if (!spineModelConfig.enable) return;
-
-    const container = document.getElementById("spine-model-container");
-    if (!container) return;
-
-    // 检查移动端显示设置
-    if (
-      spineModelConfig.responsive.hideOnMobile &&
-      window.innerWidth <= spineModelConfig.responsive.mobileBreakpoint
-    ) {
-      container.style.display = "none";
-    } else {
-      container.style.display = "block";
-    }
-  }
-
-  // 清理函数
-  function cleanupSpineModel() {
-    console.log("🧹 Cleaning up existing Spine model...");
-
-    // 清理消息显示（使用公共组件）
-    if (window.clearModelMessage) {
-      window.clearModelMessage();
-    }
-
-    // 清理现有的播放器实例
-    if (window.spinePlayerInstance) {
-      try {
-        if (window.spinePlayerInstance.dispose) {
-          window.spinePlayerInstance.dispose();
-        }
-      } catch (e) {
-        console.warn("Error disposing spine player:", e);
-      }
-      window.spinePlayerInstance = null;
-    }
-
-    // 清理容器内容
-    const playerContainer = document.getElementById("spine-player-container");
-    if (playerContainer) {
-      playerContainer.innerHTML = "";
-    }
-
-    // 重置初始化标志
-    window.spineModelInitialized = false;
-  }
-
-  async function initSpineModel() {
-    if (!spineModelConfig.enable) return;
-
-    // 检查移动端显示设置，如果隐藏则不加载运行时
-    if (
-      spineModelConfig.responsive.hideOnMobile &&
-      window.innerWidth <= spineModelConfig.responsive.mobileBreakpoint
-    ) {
-      console.log("📱 Mobile device detected, skipping Spine model initialization");
-      const container = document.getElementById("spine-model-container");
-      if (container) container.style.display = "none";
-      return;
-    }
-
-    // 检查是否已经初始化
-    if (window.spineModelInitialized) {
-      console.log("⏭️ Spine model already initialized, skipping...");
-      return;
-    }
-
-    // 运行时还在下载时（unpkg 慢或被墙），Swup 换页会重新执行本脚本、再次调用到这里。
-    // 这时不能清空容器重新加载，否则会再建一个 SpinePlayer（多一块 WebGL 画布）
-    if (window.__fireflySpineLoading) {
-      console.log("⏳ Spine model is still loading, skipping...");
-      return;
-    }
-    window.__fireflySpineLoading = true;
-
-    console.log("🎯 Initializing Spine Model...");
-
-    // 先清理可能存在的旧实例
-    cleanupSpineModel();
-
-    // 首先加载 CSS
-    loadSpineCSS();
-
-    // 加载 Spine Web Player 运行时
-    const loadSpineRuntime = () => {
-      return new Promise((resolve, reject) => {
-        if (typeof window.spine !== "undefined") {
-          console.log("✅ Spine runtime already loaded");
-          resolve();
-          return;
-        }
-
-        console.log("📦 Loading Spine runtime...");
-        const script = document.createElement("script");
-        script.src =
-          "https://unpkg.com/@esotericsoftware/spine-player@4.2.*/dist/iife/spine-player.min.js";
-        script.onload = () => {
-          console.log("✅ Spine runtime loaded from CDN");
-          resolve();
-        };
-        script.onerror = (_error) => {
-          console.warn("⚠️ CDN failed, trying local fallback...");
-
-          // 尝试本地回退
-          const fallbackScript = document.createElement("script");
-          fallbackScript.src = jsPath;
-          fallbackScript.onload = () => {
-            console.log("✅ Spine runtime loaded from local fallback");
-            resolve();
-          };
-          fallbackScript.onerror = () => {
-            reject(new Error("Failed to load Spine runtime"));
-          };
-          document.head.appendChild(fallbackScript);
-        };
-        document.head.appendChild(script);
-      });
-    };
-
-    // 等待 Spine 库加载
-    const waitForSpine = () => {
-      return new Promise((resolve, reject) => {
-        let attempts = 0;
-        const maxAttempts = 50;
-
-        const check = () => {
-          attempts++;
-          if (typeof window.spine !== "undefined" && window.spine.SpinePlayer) {
-            console.log("✅ Spine runtime loaded");
-            resolve();
-          } else if (attempts >= maxAttempts) {
-            reject(new Error("Spine runtime loading timeout"));
-          } else {
-            setTimeout(check, 100);
-          }
-        };
-        check();
-      });
-    };
-
-    try {
-      // 首先加载 Spine 运行时
-      await loadSpineRuntime();
-
-      // 然后等待 Spine 对象可用
-      await waitForSpine();
-
-      // 标记为已初始化
-      window.spineModelInitialized = true;
-      window.__fireflySpineLoading = false;
-
-      // 创建 SpinePlayer
-      new window.spine.SpinePlayer("spine-player-container", {
-        skeleton: modelPath,
-        atlas: atlasPath,
-        animation: "idle",
-        backgroundColor: "#00000000", // 透明背景
-        showControls: false, // 隐藏控件
-        alpha: true,
-        premultipliedAlpha: false,
-        success: (player) => {
-          console.log("🎉 Spine model loaded successfully!");
-
-          // 保存播放器实例引用
-          window.spinePlayerInstance = player;
-
-          // 构建可用动画索引，避免播放不存在的动画导致报错
-          const availableAnimations = new Set(
-            (player.skeleton?.data?.animations || [])
-              .map((anim) => anim?.name)
-              .filter(Boolean)
-          );
-
-          const pickRandom = (list) =>
-            list[Math.floor(Math.random() * list.length)];
-
-          const configuredClickAnims =
-            spineModelConfig.interactive.clickAnimations ||
-            (spineModelConfig.interactive.clickAnimation
-              ? [spineModelConfig.interactive.clickAnimation]
-              : []);
-
-          const configuredIdleAnims =
-            spineModelConfig.interactive.idleAnimations || ["idle"];
-
-          const validClickAnims = configuredClickAnims.filter((name) =>
-            availableAnimations.has(name)
-          );
-          const validIdleAnims = configuredIdleAnims.filter((name) =>
-            availableAnimations.has(name)
-          );
-
-          const fallbackIdleAnim =
-            (availableAnimations.has("idle") && "idle") ||
-            validIdleAnims[0] ||
-            configuredIdleAnims[0] ||
-            configuredClickAnims[0] ||
-            Array.from(availableAnimations)[0];
-
-          const safeSetAnimation = (name, loop) => {
-            if (!name || !availableAnimations.has(name)) {
-              return false;
-            }
-            try {
-              player.setAnimation(name, loop);
-              return true;
-            } catch (e) {
-              console.warn(`Failed to play animation: ${name}`, e);
-              return false;
-            }
-          };
-
-          // 初始动画兜底，防止默认 idle 不存在
-          if (!safeSetAnimation("idle", true) && fallbackIdleAnim) {
-            safeSetAnimation(fallbackIdleAnim, true);
-          }
-
-          // 输出一次配置校验信息，便于排查模型与配置不一致
-          const missingClickAnims = configuredClickAnims.filter(
-            (name) => !availableAnimations.has(name)
-          );
-          if (missingClickAnims.length > 0) {
-            console.warn(
-              "Spine click animations not found in model:",
-              missingClickAnims
-            );
-          }
-
-          // 初始化完成后设置默认姿态
-          setTimeout(() => {
-            if (player.skeleton) {
-              try {
-                player.skeleton.setToSetupPose();
-                const physicsMode =
-                  window.spine?.Physics?.update ??
-                  window.spine?.Physics?.pose ??
-                  window.spine?.Physics?.none ??
-                  0;
-                player.skeleton.updateWorldTransform(physicsMode);
-              } catch (e) {
-                console.warn("Error positioning skeleton:", e);
-              }
-            }
-          }, 500);
-
-          // 设置交互功能
-          if (spineModelConfig.interactive.enabled) {
-            const canvas = document.querySelector(
-              "#spine-player-container canvas"
-            );
-            if (canvas) {
-              canvas.addEventListener("click", () => {
-                // 防抖处理：防止重复点击
-                const currentTime = Date.now();
-                if (isClickProcessing || currentTime - lastClickTime < 500) {
-                  return; // 500ms 内重复点击忽略
-                }
-
-                isClickProcessing = true;
-                lastClickTime = currentTime;
-
-                // 随机播放点击动画（仅在动画存在时）
-                if (validClickAnims.length > 0) {
-                  const randomClickAnim = pickRandom(validClickAnims);
-                  safeSetAnimation(randomClickAnim, false);
-
-                  // 动画播放完成后回到待机状态
-                  setTimeout(() => {
-                    const randomIdle =
-                      validIdleAnims.length > 0
-                        ? pickRandom(validIdleAnims)
-                        : fallbackIdleAnim;
-                    safeSetAnimation(randomIdle, true);
-                  }, 2000);
-                } else if (fallbackIdleAnim) {
-                  safeSetAnimation(fallbackIdleAnim, true);
-                }
-
-                // 显示随机消息
-                const messages = spineModelConfig.interactive.clickMessages;
-                if (messages && messages.length > 0) {
-                  const randomMessage =
-                    messages[Math.floor(Math.random() * messages.length)];
-                  showMessage(randomMessage);
-                }
-
-                // 500ms 后重置防抖标志
-                setTimeout(() => {
-                  isClickProcessing = false;
-                }, 500);
-              });
-
-              // 设置待机动画循环（仅在至少两个有效待机动画时启用）
-              if (validIdleAnims.length > 1) {
-                setInterval(() => {
-                  const randomIdle = pickRandom(validIdleAnims);
-                  safeSetAnimation(randomIdle, true);
-                }, spineModelConfig.interactive.idleInterval);
-              }
-            }
-          }
-
-          console.log("✅ Spine model setup complete!");
-        },
-        error: (_player, reason) => {
-          console.error("❌ Spine model loading error:", reason);
-
-          const errorDiv = document.getElementById("spine-error");
-          if (errorDiv) {
-            errorDiv.style.display = "block";
-            errorDiv.innerHTML = `
-              <div style="color: #ff4444; padding: 20px; text-align: center; font-size: 14px;">
-                <div>⚠️ Spine 模型加载失败</div>
-                <div style="font-size: 12px; margin-top: 8px; color: #888;">${reason}</div>
-              </div>
-            `;
-          }
-
-          const canvas = document.getElementById("spine-canvas");
-          if (canvas) canvas.style.display = "none";
-        },
-      });
-    } catch (error) {
-      console.error("Spine model initialization error:", error);
-
-      // 重置初始化标志，允许重试
-      window.spineModelInitialized = false;
-      window.__fireflySpineLoading = false;
-
-      const errorDiv = document.getElementById("spine-error");
-      if (errorDiv) {
-        errorDiv.style.display = "block";
-        errorDiv.innerHTML = `
-          <div style="color: #ff4444; padding: 20px; text-align: center; font-size: 14px;">
-            <div>⚠️ Spine 运行时加载失败</div>
-            <div style="font-size: 12px; margin-top: 8px; color: #888;">${error instanceof Error ? error.message : "未知错误"}</div>
-          </div>
-        `;
-      }
-    }
-  }
-
-  // Swup 每次换页都会重新执行本脚本，下面的监听只注册一次，避免越叠越多
-  if (!window.__fireflySpineListenersBound) {
-    window.__fireflySpineListenersBound = true;
-
-    // 监听页面卸载事件，清理资源
-    window.addEventListener("beforeunload", cleanupSpineModel);
-
-    // Swup 页面切换后只更新响应式显示，不重新创建模型。
-    // 用 Swup 4 派发的 DOM 事件：首次执行时 Swup 通常还没加载，拿不到 window.swup
-    document.addEventListener("swup:content:replace", () => {
-      setTimeout(() => {
-        updateResponsiveDisplay();
-      }, 100);
-    });
-
-    // 监听 popstate 事件（浏览器前进后退）
-    window.addEventListener("popstate", () => {
-      setTimeout(() => {
-        updateResponsiveDisplay();
-      }, 100);
-    });
-
-    // 监听窗口大小变化
-    window.addEventListener("resize", updateResponsiveDisplay);
-  }
-
-  // 页面加载完成后初始化（只初始化一次）
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initSpineModel);
-  } else {
-    initSpineModel();
-  }
+	initKanban();
 </script>
+
+<style is:global>
+	.kanban {
+		position: fixed;
+		z-index: var(--kanban-z);
+		width: var(--kanban-width);
+		/* 容器本身不挡点击，只有角色、气泡、菜单和面板可以点 */
+		pointer-events: none;
+	}
+	.kanban[hidden],
+	.kanban [hidden],
+	.kanban-wake[hidden] {
+		display: none !important;
+	}
+
+	/* 模型加载完之前整块不可见也不可点（visibility 仍保留布局，播放器才能量出画布尺寸） */
+	.kanban-stage {
+		position: relative;
+		width: var(--kanban-width);
+		height: var(--kanban-height);
+		visibility: hidden;
+		opacity: 0;
+		transform: translateY(12px);
+		transition:
+			opacity 0.5s ease,
+			transform 0.5s ease;
+	}
+	.kanban.is-ready .kanban-stage {
+		visibility: visible;
+		opacity: var(--kanban-opacity);
+		transform: none;
+	}
+	.kanban-player,
+	.kanban-player .spine-player {
+		width: 100%;
+		height: 100%;
+		background: transparent !important;
+	}
+
+	/* 点击区域只覆盖角色身体，旁边透明的部分不挡住侧边栏 */
+	.kanban-hit {
+		position: absolute;
+		inset: 10% 14% 0;
+		pointer-events: auto;
+		cursor: pointer;
+		background: transparent;
+		border-radius: 45% 45% 12px 12px;
+	}
+	.kanban-hit:focus-visible {
+		outline: 2px dashed var(--primary);
+		outline-offset: 2px;
+	}
+
+	/* 悬停在角色上时出现的竖排菜单 */
+	.kanban-menu {
+		position: absolute;
+		top: 28%;
+		right: 2px;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		pointer-events: auto;
+		opacity: 0;
+		transform: translateX(-6px);
+		transition:
+			opacity 0.2s ease,
+			transform 0.2s ease;
+	}
+	.kanban[data-corner$="right"] .kanban-menu {
+		right: auto;
+		left: 2px;
+		transform: translateX(6px);
+	}
+	.kanban-stage:hover .kanban-menu,
+	.kanban-menu:focus-within,
+	.kanban.is-chatting .kanban-menu {
+		opacity: 1;
+		transform: none;
+	}
+	.kanban-menu button {
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: 999px;
+		font-size: 18px;
+		color: var(--primary);
+		background: var(--float-panel-bg);
+		border: 1px solid var(--line-divider);
+		box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+		transition:
+			transform 0.15s ease,
+			background-color 0.15s ease;
+	}
+	.kanban-menu button:hover,
+	.kanban-menu button[aria-expanded="true"] {
+		background: var(--btn-regular-bg-hover);
+		transform: scale(1.08);
+	}
+
+	/* 头顶的对话气泡 */
+	.kanban-speech {
+		position: absolute;
+		bottom: calc(100% + 4px);
+		left: 8px;
+		width: max-content;
+		max-width: min(280px, calc(100vw - 24px));
+		padding: 10px 14px;
+		border-radius: 16px;
+		text-align: left;
+		font-size: 0.875rem;
+		line-height: 1.55;
+		color: rgb(0 0 0 / 0.8);
+		background: color-mix(in oklch, var(--float-panel-bg) 92%, transparent);
+		border: 1.5px solid color-mix(in oklch, var(--primary) 55%, transparent);
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+		backdrop-filter: blur(8px);
+		pointer-events: auto;
+		cursor: pointer;
+	}
+	.kanban-speech::after {
+		content: "";
+		position: absolute;
+		top: 100%;
+		left: calc(var(--kanban-width) / 2 - 16px);
+		border: 8px solid transparent;
+		border-top-color: color-mix(in oklch, var(--primary) 55%, transparent);
+	}
+	.kanban[data-corner$="right"] .kanban-speech {
+		left: auto;
+		right: 8px;
+	}
+	/* 与主题正文颜色一致（text-black/80 dark:text-white/85） */
+	:root.dark .kanban-speech,
+	:root.dark .kanban-panel {
+		color: rgb(255 255 255 / 0.85);
+	}
+	/* 聊天框开着时气泡收窄到角色上方，不钻到聊天框底下 */
+	.kanban.is-chatting .kanban-speech {
+		max-width: calc(var(--kanban-width) - 16px);
+	}
+	.kanban[data-corner$="right"] .kanban-speech::after {
+		left: auto;
+		right: calc(var(--kanban-width) / 2 - 16px);
+	}
+	.kanban-speech.is-new {
+		animation: kanban-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+	}
+	@keyframes kanban-pop {
+		from {
+			opacity: 0;
+			transform: translateY(6px) scale(0.96);
+		}
+	}
+
+	/* 表情面板和聊天框：出现在角色旁边 */
+	.kanban-panel {
+		position: absolute;
+		left: calc(100% + 10px);
+		bottom: 12px;
+		pointer-events: auto;
+		color: rgb(0 0 0 / 0.8);
+		background: var(--float-panel-bg);
+		border: 1px solid var(--line-divider);
+		border-radius: 16px;
+		box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+	}
+	.kanban[data-corner$="right"] .kanban-panel {
+		left: auto;
+		right: calc(100% + 10px);
+	}
+
+	.kanban-expressions {
+		bottom: 40%;
+		display: grid;
+		grid-template-columns: repeat(2, auto);
+		gap: 6px;
+		padding: 10px;
+	}
+	.kanban-expressions button {
+		padding: 6px 12px;
+		border-radius: 10px;
+		font-size: 0.8125rem;
+		white-space: nowrap;
+		color: var(--btn-content);
+		background: var(--btn-regular-bg);
+		transition: background-color 0.15s ease;
+	}
+	.kanban-expressions button:hover,
+	.kanban-expressions button:focus-visible {
+		background: var(--btn-regular-bg-hover);
+	}
+
+	.kanban-chat {
+		display: flex;
+		flex-direction: column;
+		width: min(340px, calc(100vw - var(--kanban-width) - 32px));
+		height: min(440px, calc(100vh - 32px));
+		overflow: hidden;
+	}
+	.kanban-chat-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 10px 10px 10px 16px;
+		font-weight: 700;
+		color: var(--primary);
+		border-bottom: 1px solid var(--line-divider);
+	}
+	.kanban-chat-header button {
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
+		border-radius: 8px;
+		font-size: 18px;
+		color: var(--content-meta);
+	}
+	.kanban-chat-header button:hover {
+		background: var(--btn-plain-bg-hover);
+	}
+	.kanban-chat-log {
+		flex: 1;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin: 0;
+		padding: 12px;
+		list-style: none;
+		overscroll-behavior: contain;
+	}
+	.kanban-chat-message {
+		max-width: 85%;
+		padding: 8px 12px;
+		border-radius: 14px;
+		font-size: 0.875rem;
+		line-height: 1.55;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.kanban-chat-message[data-role="assistant"] {
+		align-self: flex-start;
+		background: var(--btn-regular-bg);
+		color: var(--btn-content);
+		border-bottom-left-radius: 4px;
+	}
+	.kanban-chat-message[data-role="user"] {
+		align-self: flex-end;
+		background: var(--primary);
+		color: white;
+		border-bottom-right-radius: 4px;
+	}
+	.kanban-chat-message[data-error] {
+		opacity: 0.75;
+	}
+	.kanban-chat-message.is-typing {
+		display: flex;
+		gap: 4px;
+		padding: 12px 14px;
+	}
+	.kanban-chat-message.is-typing span {
+		width: 6px;
+		height: 6px;
+		border-radius: 999px;
+		background: currentColor;
+		animation: kanban-typing 1s infinite ease-in-out;
+	}
+	.kanban-chat-message.is-typing span:nth-child(2) {
+		animation-delay: 0.15s;
+	}
+	.kanban-chat-message.is-typing span:nth-child(3) {
+		animation-delay: 0.3s;
+	}
+	@keyframes kanban-typing {
+		0%,
+		80%,
+		100% {
+			opacity: 0.3;
+			transform: translateY(0);
+		}
+		40% {
+			opacity: 1;
+			transform: translateY(-3px);
+		}
+	}
+	.kanban-chat-form {
+		display: flex;
+		align-items: flex-end;
+		gap: 8px;
+		padding: 10px 12px 6px;
+		border-top: 1px solid var(--line-divider);
+	}
+	.kanban-chat-form textarea {
+		flex: 1;
+		resize: none;
+		max-height: 96px;
+		padding: 8px 10px;
+		border-radius: 10px;
+		font-size: 0.875rem;
+		line-height: 1.5;
+		color: inherit;
+		background: var(--btn-regular-bg);
+		border: 1px solid transparent;
+		outline: none;
+	}
+	.kanban-chat-form textarea:focus {
+		border-color: var(--primary);
+	}
+	.kanban-chat-form button {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 36px;
+		height: 36px;
+		border-radius: 10px;
+		font-size: 18px;
+		color: white;
+		background: var(--primary);
+		transition: opacity 0.15s ease;
+	}
+	.kanban-chat-form button:disabled {
+		opacity: 0.4;
+		cursor: not-allowed;
+	}
+	.kanban-chat-note {
+		margin: 0;
+		padding: 0 12px 8px;
+		font-size: 0.6875rem;
+		color: var(--content-meta);
+	}
+
+	/* 休眠后留在角落的「叫醒」按钮 */
+	.kanban-wake {
+		position: fixed;
+		bottom: 16px;
+		left: 16px;
+		z-index: 1000;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 6px 12px;
+		border-radius: 999px;
+		font-size: 0.8125rem;
+		color: var(--primary);
+		background: var(--float-panel-bg);
+		border: 1px solid var(--line-divider);
+		box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+		opacity: 0.75;
+		transition: opacity 0.2s ease;
+	}
+	.kanban-wake[data-corner$="right"] {
+		left: auto;
+		right: 16px;
+	}
+	.kanban-wake:hover,
+	.kanban-wake:focus-visible {
+		opacity: 1;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.kanban-stage,
+		.kanban-menu,
+		.kanban-speech.is-new {
+			transition: none;
+			animation: none;
+		}
+	}
+</style>

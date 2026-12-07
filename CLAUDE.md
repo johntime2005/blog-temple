@@ -77,6 +77,10 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
   - **不要在根目录再放 `wrangler.json(c)`**：Wrangler 会优先读 JSON，以前因此出现过整站资源 404。
   - `scripts/flatten-pages-output.js` 是针对这类问题的兜底：如果产物是 `dist/client` 结构，就把它摊平回 `dist/`。
 - Functions 只绑定了一个 KV，叫 `POST_ENCRYPTION`（名字有误导性），所有运行时状态都存在里面：session、管理 token、文章密码哈希、分享令牌和配置覆盖。环境变量类型定义在 `functions/_lib/env.ts`。
+- 另有一个 Workers AI 绑定 `AI`，只配在 `[env.production.ai]`，供看板娘聊天 `functions/api/kanban/chat.ts` 使用：
+  - 本地 `wrangler pages dev` 和预览部署没有这个绑定，接口返回 503，看板娘只轮播台词。
+  - 文章点评不信任前端提交的正文：服务端按路径用 `env.ASSETS` 读取构建好的页面，只取带 `data-kanban-article` 的元素里的文字。这个属性由 `src/pages/posts/[...slug].astro` 只加在 `protection === "none"` 的文章上，**不要加到加密或私密文章上**，否则正文会被送给模型。
+  - 调用模型的次数按 IP 和全站限流（`_lib/rate-limit.ts` 的 `KANBAN_*` 规则），文章点评按「路径 + 正文」缓存在 Cache API 里。
 - 生产环境的 CSP 分两部分，dev 环境都不应用，本地看不出问题：
   - `public/_headers` 只放与配置无关的固定来源（统计、CMS、CDN 等）。
   - 随配置变化的域名（评论后端、番组 API、Meting、Umami 等）由 `src/integrations/csp.mjs` 在构建时从配置推导，合并进 `dist/_headers`。新功能要请求配置里的外部域名时，在这里补推导规则，不要往 `_headers` 里硬写。

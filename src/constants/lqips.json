@@ -17,7 +17,6 @@
   "public:gallery/firefly-2026/cover.avif": "7588a28a8f989e8d88",
   "public:gallery/firefly-2026/1.avif": "c8bca9dde6d2babfb5",
   "public:assets/images/firefly.png": "72d3af9ee699aced93",
-  "public:assets/images/avatar.webp": "66637a887e8cb3a9b1",
   "src:content/posts/tutorials/cover.webp": "c5bd9ec6c8abbbbdad",
   "src:content/posts/tutorials/cover.avif": "c8bca9dde6d2babfb5",
   "src:assets/images/DesktopWallpaper/d1_test.avif": "8b9bb59ba6bae7d7dd",
@@ -61,5 +60,6 @@
   "src:content/posts/捣鼓笔记/images/Pasted image 20260906122039.png": "f9fafbf8f8f8f3f2f3",
   "src:content/posts/捣鼓笔记/images/Pasted image 20260906121703.png": "bedffafffffefffffd",
   "src:content/posts/wordpress-import/images/1744252046-image-1024x240.png": "d5d5d5e2e2e2ebecec",
-  "src:content/posts/wordpress-import/images/1744252002-image-1024x531.png": "a0a1a49fa0a38c8e91"
+  "src:content/posts/wordpress-import/images/1744252002-image-1024x531.png": "a0a1a49fa0a38c8e91",
+  "public:assets/images/avatar-poster.webp": "97848d927f83a39391"
 }

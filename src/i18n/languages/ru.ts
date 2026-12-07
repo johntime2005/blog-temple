@@ -432,4 +432,14 @@ export const ru: Translation = {
 	[Key.passwordError]: "Неверный пароль, попробуйте снова.",
 	[Key.passwordProtectedRss]:
 		"Эта статья зашифрована. Пожалуйста, посетите сайт для просмотра.",
+
+	// 看板娘
+	[Key.kanbanExpressions]: "Эмоции",
+	[Key.kanbanChat]: "Чат",
+	[Key.kanbanSleep]: "Спать",
+	[Key.kanbanWake]: "Разбудить",
+	[Key.kanbanChatPlaceholder]: "Скажите что-нибудь…",
+	[Key.kanbanSend]: "Отправить",
+	[Key.kanbanClose]: "Закрыть",
+	[Key.kanbanChatDisclaimer]: "Ответы генерирует ИИ, просто для забавы",
 };

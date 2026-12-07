@@ -25,6 +25,13 @@ binding = "POST_ENCRYPTION"
 # 生产环境使用的 KV ID（创建后填入）
 id = "6d96dd6d603049cba7e123dc7691331e"
 
+# Workers AI：看板娘聊天（functions/api/kanban/chat.ts）调用模型。
+# 只给生产环境配置：本地 wrangler pages dev 不会去连远程 AI（也就不需要登录），
+# 预览部署也不消耗额度，这两种环境里聊天接口返回 503，看板娘只轮播台词。
+# 免费额度每天 1 万 neurons，用完后接口同样返回 503，第二天自动恢复。
+[env.production.ai]
+binding = "AI"
+
 # 环境变量（生产环境）
 # 注意：敏感值应在 Cloudflare Dashboard 中设置，不要在此文件中写明文
 [env.production.vars]

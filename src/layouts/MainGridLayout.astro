@@ -325,7 +325,10 @@ const bannerCarouselInterval = Math.max(
          data-carousel-enabled={bannerCarouselEnabledDefault}
          data-carousel-switchable={bannerCarouselSwitchable}
          data-carousel-interval={bannerCarouselInterval}>
-        <!-- Mobile: 默认渲染第一张，其余放入 template 避免浏览器预加载 -->
+        <!-- Mobile: 默认渲染第一张，其余放入 template 避免浏览器预加载。
+             默认图用 lazy，不让预加载扫描器抢先下载：随机到别的图时它就白下了，
+             桌面端（这个 slot 是 display:none）也不该下载它。
+             当前断点可见的那张由下面的 randomizeBannerImage 改成 eager -->
         {backgroundImages.mobile.length > 0 && (
             <div class="banner-image-slot-mobile absolute inset-0 block lg:hidden">
                 <ImageWrapper
@@ -335,7 +338,7 @@ const bannerCarouselInterval = Math.max(
                     position={backgroundWallpaper.banner?.position}
                     widths={[640, 750, 1080]}
                     sizes="100vw"
-                    loading="eager"
+                    loading="lazy"
                     fetchpriority="high"
                     quality={mobileQuality}
                 />
@@ -356,7 +359,7 @@ const bannerCarouselInterval = Math.max(
                 />
             </template>
         ))}
-        <!-- Desktop: 默认渲染第一张，其余放入 template -->
+        <!-- Desktop: 默认渲染第一张，其余放入 template。默认图用 lazy，原因同上 -->
         {backgroundImages.desktop.length > 0 && (
             <div class="banner-image-slot-desktop absolute inset-0 hidden lg:block">
                 <ImageWrapper
@@ -367,7 +370,7 @@ const bannerCarouselInterval = Math.max(
                     position={backgroundWallpaper.banner?.position}
                     widths={[1280, 1920, 2560]}
                     sizes="100vw"
-                    loading="eager"
+                    loading="lazy"
                     fetchpriority="high"
                     quality={configQuality}
                 />
@@ -400,7 +403,30 @@ const bannerCarouselInterval = Math.max(
             var mobileCount = parseInt(container.dataset.mobileCount || '0', 10);
             var desktopCount = parseInt(container.dataset.desktopCount || '0', 10);
 
-            if (mobileCount <= 1 && desktopCount <= 1) return;
+            // 横幅图默认是 loading="lazy"。隐藏断点下的 slot 是 display:none，里面的懒加载图片
+            // 浏览器不会下载，所以桌面端不会白白下载手机横幅，反之亦然。
+            // 当前断点可见的那张在这里改成 eager，立刻开始下载。断点与 Tailwind 的 lg（1024px）一致
+            var isDesktop = window.matchMedia('(min-width: 1024px)').matches;
+
+            function isVisibleSlot(slotClass) {
+                return slotClass === 'banner-image-slot-desktop' ? isDesktop : !isDesktop;
+            }
+
+            function setImgLoading(root, value) {
+                var imgs = root.querySelectorAll('img');
+                for (var i = 0; i < imgs.length; i++) imgs[i].loading = value;
+            }
+
+            function loadVisibleDefault(slotClass) {
+                var slot = container.querySelector('.' + slotClass);
+                if (slot && isVisibleSlot(slotClass)) setImgLoading(slot, 'eager');
+            }
+
+            if (mobileCount <= 1 && desktopCount <= 1) {
+                loadVisibleDefault('banner-image-slot-mobile');
+                loadVisibleDefault('banner-image-slot-desktop');
+                return;
+            }
 
             // 保存 SSR 初始第一张图的 HTML，供后续轮播收集完整帧序列使用
             if (typeof window.__bannerInitialFrameHtml === 'undefined') {
@@ -428,14 +454,18 @@ const bannerCarouselInterval = Math.max(
 
             // 从 template 替换默认图片（index 0 = 已渲染的默认图，>0 = template）
             function applyRandom(slotClass, tplClass, randomIndex) {
-                if (randomIndex === 0) return;
                 var slot = container.querySelector('.' + slotClass);
                 var templates = container.querySelectorAll('.' + tplClass);
-                if (!slot || !templates.length) return;
-                var tpl = templates[randomIndex - 1];
-                if (!tpl) return;
+                var tpl = slot && randomIndex > 0 ? templates[randomIndex - 1] : null;
+                if (!tpl) {
+                    loadVisibleDefault(slotClass);
+                    return;
+                }
+                var frame = tpl.content.cloneNode(true);
+                // template 里的图是 eager（轮播切换时要马上加载），放进隐藏的 slot 前改成 lazy
+                if (!isVisibleSlot(slotClass)) setImgLoading(frame, 'lazy');
                 slot.innerHTML = '';
-                slot.appendChild(tpl.content.cloneNode(true));
+                slot.appendChild(frame);
             }
 
             applyRandom('banner-image-slot-mobile', 'banner-tpl-mobile', window.__bannerRandomIndex.mobile);

@@ -419,6 +419,16 @@ enum I18nKey {
 	passwordSubmit = "passwordSubmit",
 	passwordError = "passwordError",
 	passwordProtectedRss = "passwordProtectedRss",
+
+	// 看板娘
+	kanbanExpressions = "kanbanExpressions",
+	kanbanChat = "kanbanChat",
+	kanbanSleep = "kanbanSleep",
+	kanbanWake = "kanbanWake",
+	kanbanChatPlaceholder = "kanbanChatPlaceholder",
+	kanbanSend = "kanbanSend",
+	kanbanClose = "kanbanClose",
+	kanbanChatDisclaimer = "kanbanChatDisclaimer",
 }
 
 export default I18nKey;

@@ -40,6 +40,12 @@ export interface Env {
 	GITHUB_REDIRECT_URI?: string;
 	/** 可选：登录回跳域名白名单（逗号分隔），默认主站 + 国内加速站 */
 	ALLOWED_ORIGINS?: string;
+
+	// ── 看板娘聊天（/api/kanban/chat） ────────────────────
+	/** Workers AI 绑定，在 wrangler.toml 的 [env.production.ai] 配置；本地开发没有 */
+	AI?: Ai;
+	/** 可选：换用其他 Workers AI 模型，默认见 _lib/kanban.ts 的 DEFAULT_MODEL */
+	KANBAN_AI_MODEL?: string;
 }
 
 /**

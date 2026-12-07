@@ -418,4 +418,14 @@ export const zh_CN: Translation = {
 	[Key.passwordSubmit]: "解锁",
 	[Key.passwordError]: "密码错误，请重试。",
 	[Key.passwordProtectedRss]: "本文已加密保护，请访问网站查看。",
+
+	// 看板娘
+	[Key.kanbanExpressions]: "表情",
+	[Key.kanbanChat]: "聊天",
+	[Key.kanbanSleep]: "休眠",
+	[Key.kanbanWake]: "叫醒看板娘",
+	[Key.kanbanChatPlaceholder]: "和她说点什么…",
+	[Key.kanbanSend]: "发送",
+	[Key.kanbanClose]: "关闭",
+	[Key.kanbanChatDisclaimer]: "回复由 AI 生成，仅供娱乐",
 };

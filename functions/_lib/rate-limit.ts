@@ -44,6 +44,32 @@ export const POST_PASSWORD_LIMIT: RateLimitRule = {
 	windowSeconds: 15 * 60,
 };
 
+/**
+ * 看板娘聊天（/api/kanban/chat）按次计数，不论成败都算一次，用 consumeRateLimit()。
+ * 每次调用模型都消耗 Workers AI 额度（免费额度每天约 1 万 neurons），
+ * 这几条规则防止有人拿接口当免费大模型用。
+ */
+/** 每个 IP 的短时频率 */
+export const KANBAN_BURST_LIMIT: RateLimitRule = {
+	name: "kanban-burst",
+	maxFailures: 30,
+	windowSeconds: 10 * 60,
+};
+
+/** 每个 IP 每天真正调用模型的次数（命中缓存的文章点评不算） */
+export const KANBAN_DAILY_LIMIT: RateLimitRule = {
+	name: "kanban-daily",
+	maxFailures: 100,
+	windowSeconds: 24 * 60 * 60,
+};
+
+/** 全站每天调用模型的次数。计数只在单个数据中心内有效，是尽力而为的上限 */
+export const KANBAN_SITE_DAILY_LIMIT: RateLimitRule = {
+	name: "kanban-site-daily",
+	maxFailures: 300,
+	windowSeconds: 24 * 60 * 60,
+};
+
 interface Counter {
 	count: number;
 	/** 窗口结束时间（毫秒时间戳） */
@@ -66,10 +92,17 @@ function getClientIp(request: Request): string {
 	return request.headers.get("CF-Connecting-IP") || "unknown";
 }
 
-/** 缓存键挂在当前站点域名下的保留路径，不会与真实页面冲突 */
-function counterKey(request: Request, rule: RateLimitRule): Request {
+/**
+ * 缓存键挂在当前站点域名下的保留路径，不会与真实页面冲突。
+ * subject 默认是客户端 IP；全站共用的计数传一个固定值
+ */
+function counterKey(
+	request: Request,
+	rule: RateLimitRule,
+	subject: string = getClientIp(request),
+): Request {
 	const url = new URL(request.url);
-	url.pathname = `/__rate-limit/${rule.name}/${encodeURIComponent(getClientIp(request))}`;
+	url.pathname = `/__rate-limit/${rule.name}/${encodeURIComponent(subject)}`;
 	url.search = "";
 	return new Request(url.toString(), { method: "GET" });
 }
@@ -132,6 +165,48 @@ export async function recordFailure(
 		);
 	} catch (err) {
 		console.error(`Rate limit record failed (${rule.name}):`, err);
+	}
+}
+
+/**
+ * 按次计数：已超限就返回受限状态（不再计数），否则记一次并放行。
+ * 用于「每次请求都要算」的接口，而不是只统计失败次数的密码接口。
+ * subject 默认是客户端 IP，全站共用的配额传一个固定值，比如 "site"
+ */
+export async function consumeRateLimit(
+	request: Request,
+	rule: RateLimitRule,
+	subject?: string,
+): Promise<RateLimitStatus> {
+	const cache = getCache();
+	if (!cache) return { limited: false, retryAfter: 0 };
+	try {
+		const key = counterKey(request, rule, subject);
+		const now = Date.now();
+		const previous = await readCounter(cache, key);
+		if (previous && previous.count >= rule.maxFailures) {
+			return {
+				limited: true,
+				retryAfter: Math.max(1, Math.ceil((previous.resetAt - now) / 1000)),
+			};
+		}
+		const counter: Counter = previous
+			? { count: previous.count + 1, resetAt: previous.resetAt }
+			: { count: 1, resetAt: now + rule.windowSeconds * 1000 };
+		const ttl = Math.max(1, Math.ceil((counter.resetAt - now) / 1000));
+		await cache.put(
+			key,
+			new Response(JSON.stringify(counter), {
+				headers: {
+					"Content-Type": "application/json",
+					"Cache-Control": `max-age=${ttl}`,
+				},
+			}),
+		);
+		return { limited: false, retryAfter: 0 };
+	} catch (err) {
+		console.error(`Rate limit consume failed (${rule.name}):`, err);
+		return { limited: false, retryAfter: 0 };
 	}
 }
 

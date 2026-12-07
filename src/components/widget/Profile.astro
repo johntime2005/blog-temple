@@ -11,6 +11,14 @@ interface Props {
 }
 const { style } = Astro.props;
 const className = Astro.props.class;
+
+// avatarAnimated 统一成 [{ src, type }] 交给下面的脚本：
+// 字符串是一张动图（或单个视频文件），数组是同一段视频的几种编码
+const animatedAvatar = (
+	typeof profileConfig.avatarAnimated === "string"
+		? [{ src: profileConfig.avatarAnimated }]
+		: (profileConfig.avatarAnimated ?? [])
+).map((source) => ({ ...source, src: url(source.src) }));
 ---
 
 <div class:list={["card-base", "p-3", className]} style={style}>
@@ -19,6 +27,7 @@ const className = Astro.props.class;
     href={url("/about/")}
     class="group block relative mx-auto mt-1 lg:mx-0 lg:mt-0 mb-3
        max-w-48 lg:max-w-none overflow-hidden rounded-xl active:scale-95"
+    data-animated-avatar={animatedAvatar.length > 0 ? JSON.stringify(animatedAvatar) : undefined}
   >
     <div
       class="absolute transition pointer-events-none group-hover:bg-black/30 group-active:bg-black/50
@@ -117,3 +126,211 @@ const className = Astro.props.class;
         <UserPanel client:load />
   </div>
 </div>
+
+<script>
+	// 动态头像（profileConfig.avatarAnimated）是一段 1~2 MB 的循环视频（也兼容动图）。
+	// 首屏只显示静态的第一帧（profileConfig.avatar），等页面 load、浏览器空闲之后再在后台下载。
+	// 这样它不跟首屏的 CSS、JS、横幅图抢带宽，也不会拖慢 load 事件。
+	//
+	// 视频叠在首帧图片上，先透明，真正开始播放（playing）后才显示：首帧和图片是同一帧，看不出切换；
+	// 不允许自动播放（iOS 省电模式等）或加载失败时，就一直停在静态首帧上。
+	// 侧边栏是 Swup 容器，换页后换成新的 HTML，所以每次 content:replace 都把同一个 <video>
+	// 挪进新的侧边栏接着播，不会重新下载，也不会从头开始。
+	// 这段脚本可能被 Astro 内联，@swup/scripts-plugin 换页时会重跑内联脚本，
+	// 所以用 window 上的标记保证监听只注册一次。
+	type AvatarSource = { src: string; type?: string };
+	type AvatarVideoState = { key: string; video: HTMLVideoElement; playing: boolean };
+	type AnimatedAvatarWindow = Window & {
+		__fireflyAnimatedAvatarInit?: boolean;
+		__fireflyAnimatedAvatarLoading?: string;
+		__fireflyAnimatedAvatarReady?: string;
+		__fireflyAnimatedAvatarVideo?: AvatarVideoState;
+	};
+	type NetworkInformationLike = { saveData?: boolean; effectiveType?: string };
+
+	const avatarWindow = window as AnimatedAvatarWindow;
+	const VIDEO_FILE = /\.(mp4|webm|m4v|mov)([?#]|$)/i;
+
+	function readSources(key: string): AvatarSource[] {
+		try {
+			const parsed: unknown = JSON.parse(key);
+			if (!Array.isArray(parsed)) return [];
+			return parsed.filter(
+				(item): item is AvatarSource =>
+					typeof (item as AvatarSource | null)?.src === "string",
+			);
+		} catch {
+			return [];
+		}
+	}
+
+	function isVideo(sources: AvatarSource[]): boolean {
+		return sources.some(
+			(source) =>
+				source.type?.startsWith("video/") || VIDEO_FILE.test(source.src),
+		);
+	}
+
+	function findAvatarImage(key: string): HTMLImageElement | null {
+		for (const holder of document.querySelectorAll<HTMLElement>(
+			"[data-animated-avatar]",
+		)) {
+			if (holder.dataset.animatedAvatar !== key) continue;
+			const img = holder.querySelector("img");
+			if (img) return img;
+		}
+		return null;
+	}
+
+	// 头像滚出视野时暂停视频，省电
+	let visibilityObserver: IntersectionObserver | undefined;
+	function observeVisibility(video: HTMLVideoElement): void {
+		visibilityObserver ??= new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				const target = entry.target as HTMLVideoElement;
+				if (entry.isIntersecting) target.play().catch(() => {});
+				else target.pause();
+			}
+		});
+		visibilityObserver.disconnect();
+		visibilityObserver.observe(video);
+	}
+
+	/** 把视频放到当前页面的头像上（首次加载，以及每次换页之后） */
+	function attachVideo(state: AvatarVideoState): void {
+		const img = findAvatarImage(state.key);
+		// ImageWrapper 的外层是 relative + overflow-hidden，视频绝对定位盖住图片。
+		// 放在 LQIP 占位层之后、暗色遮罩层之前：深色模式下视频和图片一样被压暗，切换时亮度不跳
+		const box = img?.parentElement;
+		if (!img || !box) return;
+		if (state.video.parentElement !== box) {
+			const placeholder = box.querySelector(":scope > .lqip-placeholder");
+			if (placeholder) placeholder.after(state.video);
+			else box.prepend(state.video);
+		}
+		state.video.style.opacity = state.playing ? "1" : "0";
+		state.video.play().catch(() => {
+			// 不允许自动播放时停在静态首帧上
+		});
+		observeVisibility(state.video);
+	}
+
+	function createVideo(key: string, sources: AvatarSource[]): AvatarVideoState {
+		const video = document.createElement("video");
+		// 静音 + playsinline 才允许自动播放（iOS 也一样）
+		video.muted = true;
+		video.defaultMuted = true;
+		video.loop = true;
+		video.playsInline = true;
+		video.autoplay = true;
+		video.preload = "auto";
+		video.disablePictureInPicture = true;
+		video.setAttribute("muted", "");
+		video.setAttribute("playsinline", "");
+		video.setAttribute("aria-hidden", "true");
+		video.style.cssText =
+			"position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s ease";
+		for (const source of sources) {
+			const element = document.createElement("source");
+			element.src = source.src;
+			if (source.type) element.type = source.type;
+			video.append(element);
+		}
+
+		const state: AvatarVideoState = { key, video, playing: false };
+		video.addEventListener(
+			"playing",
+			() => {
+				state.playing = true;
+				video.style.opacity = "1";
+				avatarWindow.__fireflyAnimatedAvatarReady = key;
+			},
+			{ once: true },
+		);
+		// 所有 <source> 都失败时，错误只会派发在最后一个 <source> 上
+		video.lastElementChild?.addEventListener(
+			"error",
+			() => {
+				video.remove();
+				avatarWindow.__fireflyAnimatedAvatarVideo = undefined;
+				avatarWindow.__fireflyAnimatedAvatarLoading = undefined;
+			},
+			{ once: true },
+		);
+		return state;
+	}
+
+	function applyAnimatedImage(key: string): void {
+		const src = readSources(key)[0]?.src;
+		const img = findAvatarImage(key);
+		if (src && img && img.getAttribute("src") !== src) img.src = src;
+	}
+
+	function shouldSkip(): boolean {
+		// 省流量模式、2G 网络或系统要求减少动态效果时，只显示静态头像
+		const connection = (
+			navigator as Navigator & { connection?: NetworkInformationLike }
+		).connection;
+		return (
+			!!connection?.saveData ||
+			/(^|-)2g$/.test(connection?.effectiveType ?? "") ||
+			window.matchMedia("(prefers-reduced-motion: reduce)").matches
+		);
+	}
+
+	function loadAnimatedAvatar(): void {
+		const holder = document.querySelector<HTMLElement>("[data-animated-avatar]");
+		const key = holder?.dataset.animatedAvatar;
+		if (!key || avatarWindow.__fireflyAnimatedAvatarLoading === key) return;
+		const sources = readSources(key);
+		if (sources.length === 0 || shouldSkip()) return;
+		avatarWindow.__fireflyAnimatedAvatarLoading = key;
+
+		if (isVideo(sources)) {
+			const state = createVideo(key, sources);
+			avatarWindow.__fireflyAnimatedAvatarVideo = state;
+			attachVideo(state);
+			return;
+		}
+
+		const loader = new Image();
+		loader.onload = () => {
+			avatarWindow.__fireflyAnimatedAvatarReady = key;
+			applyAnimatedImage(key);
+		};
+		loader.onerror = () => {
+			avatarWindow.__fireflyAnimatedAvatarLoading = undefined;
+		};
+		loader.src = sources[0].src;
+	}
+
+	function scheduleLoad(): void {
+		if ("requestIdleCallback" in window) {
+			window.requestIdleCallback(loadAnimatedAvatar, { timeout: 3000 });
+		} else {
+			setTimeout(loadAnimatedAvatar, 1000);
+		}
+	}
+
+	function onContentReplace(): void {
+		const video = avatarWindow.__fireflyAnimatedAvatarVideo;
+		if (video) {
+			attachVideo(video);
+		} else if (avatarWindow.__fireflyAnimatedAvatarReady) {
+			applyAnimatedImage(avatarWindow.__fireflyAnimatedAvatarReady);
+		} else {
+			// 首次打开的页面可能没有侧边栏头像，换到有头像的页面时再开始下载
+			scheduleLoad();
+		}
+	}
+
+	if (!avatarWindow.__fireflyAnimatedAvatarInit) {
+		avatarWindow.__fireflyAnimatedAvatarInit = true;
+		document.addEventListener("swup:content:replace", onContentReplace);
+		if (document.readyState === "complete") {
+			scheduleLoad();
+		} else {
+			window.addEventListener("load", scheduleLoad, { once: true });
+		}
+	}
+</script>

@@ -433,12 +433,16 @@ const noFollow = entry.data.seoNoFollow === true;
             </Markdown>
           </EncryptedContent>
         ) : (
-          <Markdown
-            class="mb-6 markdown-content onload-animation"
-            searchable={searchable}
-          >
-            <Content />
-          </Markdown>
+          /* data-kanban-article 只加在明文公开的文章上：看板娘据此决定要不要点评，
+             服务端（functions/api/kanban/chat.ts）也只读带这个属性的正文 */
+          <div data-kanban-article={entry.data.title}>
+            <Markdown
+              class="mb-6 markdown-content onload-animation"
+              searchable={searchable}
+            >
+              <Content />
+            </Markdown>
+          </div>
         )
       }
 

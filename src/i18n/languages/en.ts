@@ -430,4 +430,14 @@ export const en: Translation = {
 	[Key.passwordError]: "Incorrect password, please try again.",
 	[Key.passwordProtectedRss]:
 		"This article is encrypted. Please visit the website to view it.",
+
+	// 看板娘
+	[Key.kanbanExpressions]: "Expressions",
+	[Key.kanbanChat]: "Chat",
+	[Key.kanbanSleep]: "Sleep",
+	[Key.kanbanWake]: "Wake her up",
+	[Key.kanbanChatPlaceholder]: "Say something…",
+	[Key.kanbanSend]: "Send",
+	[Key.kanbanClose]: "Close",
+	[Key.kanbanChatDisclaimer]: "Replies are AI-generated, just for fun",
 };

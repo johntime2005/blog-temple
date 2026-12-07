@@ -420,4 +420,14 @@ export const zh_TW: Translation = {
 	[Key.passwordSubmit]: "解鎖",
 	[Key.passwordError]: "密碼錯誤，請重試。",
 	[Key.passwordProtectedRss]: "本文已加密保護，請訪問網站查看。",
+
+	// 看板娘
+	[Key.kanbanExpressions]: "表情",
+	[Key.kanbanChat]: "聊天",
+	[Key.kanbanSleep]: "休眠",
+	[Key.kanbanWake]: "叫醒看板娘",
+	[Key.kanbanChatPlaceholder]: "和她說點什麼…",
+	[Key.kanbanSend]: "發送",
+	[Key.kanbanClose]: "關閉",
+	[Key.kanbanChatDisclaimer]: "回覆由 AI 生成，僅供娛樂",
 };

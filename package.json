@@ -10,7 +10,7 @@
 		"preview": "astro preview",
 		"astro": "astro",
 		"type-check": "tsc --noEmit --isolatedDeclarations",
-		"test:unit": "tsx --test tests/post-visibility.test.mjs tests/oauth-proxy.test.mjs tests/cloudflare-pages.test.mjs",
+		"test:unit": "tsx --test tests/post-visibility.test.mjs tests/oauth-proxy.test.mjs tests/cloudflare-pages.test.mjs tests/kanban-chat.test.mjs",
 		"test:auth": "node tests/auth.test.mjs",
 		"init-site": "node scripts/init-site.js",
 		"new-post": "node scripts/new-post.js",

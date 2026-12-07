@@ -430,4 +430,14 @@ export const ja: Translation = {
 	[Key.passwordError]: "パスワードが間違っています。もう一度お試しください。",
 	[Key.passwordProtectedRss]:
 		"この記事は暗号化されています。ウェブサイトにアクセスしてご覧ください。",
+
+	// 看板娘
+	[Key.kanbanExpressions]: "表情",
+	[Key.kanbanChat]: "チャット",
+	[Key.kanbanSleep]: "おやすみ",
+	[Key.kanbanWake]: "看板娘を起こす",
+	[Key.kanbanChatPlaceholder]: "話しかけてみて…",
+	[Key.kanbanSend]: "送信",
+	[Key.kanbanClose]: "閉じる",
+	[Key.kanbanChatDisclaimer]: "返信は AI が生成しています（お遊びです）",
 };

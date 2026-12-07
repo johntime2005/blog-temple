@@ -219,7 +219,13 @@ export type NavBarConfig = {
 };
 
 export type ProfileConfig = {
+	// 静态头像。分享海报、作者信息和侧边栏首屏都用它，应当是一张小图
 	avatar?: string;
+	// 可选的动态头像。只用于侧边栏：页面加载完成后在后台下载，能播放了再盖住 avatar，
+	// 不占用首屏带宽。字符串是一张动图；数组是同一段循环视频的几种编码，
+	// 浏览器按顺序挑第一个能播的（type 写上 codecs，不支持的浏览器就不会去下载）。
+	// 配置了它时，avatar 最好用它的第一帧，替换时才看不出跳变
+	avatarAnimated?: string | { src: string; type?: string }[];
 	name: string;
 	bio?: string;
 	links: {
@@ -553,7 +559,43 @@ export type SpineModelConfig = {
 	};
 	zIndex?: number; // 层级，默认1000
 	opacity?: number; // 透明度，0-1，默认1.0
+	// 取景范围（骨骼坐标）。不填时播放器按整个动画的包围盒取景，
+	// 而表情特效（星星、花朵）离身体很远，角色会被缩得很小
+	viewport?: { x: number; y: number; width: number; height: number };
+	// 情绪 → 动画。台词和 AI 回复都带一个情绪，看板娘据此换表情；
+	// label 是「表情」菜单里显示的名字
+	emotions?: { emotion: KanbanEmotion; animation: string; label: string }[];
+	// 头顶常驻的对话气泡，轮播台词
+	speech?: {
+		enable?: boolean;
+		lines?: { text: string; emotion?: KanbanEmotion }[];
+		interval?: number; // 轮播间隔（毫秒），默认 12000
+	};
+	// AI 聊天，后端是 functions/api/kanban/chat.ts（Cloudflare Workers AI）
+	chat?: {
+		enable?: boolean;
+		endpoint?: string; // 默认 /api/kanban/chat
+		articleComment?: boolean; // 打开文章时，让 AI 就这篇文章说一句话
+		name?: string; // 角色名，显示在聊天框标题
+		greeting?: string; // 聊天框里的第一句话
+		thinking?: string; // 等回复时气泡里的话
+		errors?: {
+			rateLimited?: string; // 聊得太快被限流
+			unavailable?: string; // 后端没开 AI 或模型出错
+			network?: string; // 网络错误、超时
+		};
+	};
 };
+
+// 看板娘的情绪，与 functions/_lib/kanban.ts 的 EMOTIONS 保持一致
+export type KanbanEmotion =
+	| "idle"
+	| "happy"
+	| "excited"
+	| "delighted"
+	| "surprised"
+	| "sad"
+	| "playful";
 
 // Live2D 看板娘配置 (使用 l2d-widget)
 export type Live2DWidgetConfig = {
