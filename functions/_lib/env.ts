@@ -44,7 +44,7 @@ export interface Env {
 	// ── 看板娘聊天（/api/kanban/chat） ────────────────────
 	/** Workers AI 绑定，在 wrangler.toml 的 [env.production.ai] 配置；本地开发没有 */
 	AI?: Ai;
-	/** 可选：换用其他 Workers AI 模型，默认见 _lib/kanban.ts 的 DEFAULT_MODEL */
+	/** 可选：指定 Workers AI 模型，默认按顺序尝试 _lib/kanban.ts 的 DEFAULT_MODELS */
 	KANBAN_AI_MODEL?: string;
 }
 

@@ -18,8 +18,51 @@ export const EMOTIONS = [
 ] as const;
 export type Emotion = (typeof EMOTIONS)[number];
 
-/** 默认模型：中文好、便宜，推理可以关掉。可用环境变量 KANBAN_AI_MODEL 换掉 */
-export const DEFAULT_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+/**
+ * 默认模型，按顺序尝试：前一个「用不了」（见 MODEL_UNAVAILABLE_CODES）时换下一个。
+ * 都要选 Workers 免费计划能用的：部分大模型只对付费计划开放，免费计划调用会报 5035。
+ * - GLM-4.7-Flash：智谱的模型，中文最好，也很便宜
+ * - Gemma 4：后备
+ * 环境变量 KANBAN_AI_MODEL 可以指定一个模型，指定后只用它，不再换
+ */
+export const DEFAULT_MODELS: readonly string[] = [
+	"@cf/zai-org/glm-4.7-flash",
+	"@cf/google/gemma-4-26b-a4b-it",
+];
+
+/**
+ * 这些 Workers AI 错误码表示「这个模型现在用不了」，值得换下一个模型再试：
+ * 5007 模型不存在、3042 模型名无效、5028 已下线、5035 需要付费计划、
+ * 5016 需要先同意模型条款、5018 / 3041 账号无权使用。
+ * 额度用完（3036）、容量不足（3040）等错误换模型也没用，不在其中
+ */
+export const MODEL_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+	"5007",
+	"3042",
+	"5028",
+	"5035",
+	"5016",
+	"5018",
+	"3041",
+]);
+
+/** 各家模型关闭「先推理再回答」的参数不一样；看板娘一句话用不着推理，关掉更快也更省 */
+export function modelInputs(
+	model: string,
+	messages: ModelMessage[],
+	maxTokens: number,
+): Record<string, unknown> {
+	const inputs: Record<string, unknown> = {
+		messages,
+		max_tokens: maxTokens,
+		temperature: 0.8,
+	};
+	if (/deepseek-v4/.test(model)) inputs.reasoning_effort = "none";
+	if (/glm-|qwen3/.test(model)) {
+		inputs.chat_template_kwargs = { enable_thinking: false };
+	}
+	return inputs;
+}
 
 export const LIMITS = {
 	/** 请求体字节数 */

@@ -22,7 +22,8 @@
  *   500 upstream_error / upstream_timeout  模型出错 / 超时，可能带 detail（Workers AI 的数字错误码）
  *
  * 依赖 wrangler.toml 中的 Workers AI 绑定 AI（只在 production 环境配置）。
- * 模型默认 DEFAULT_MODEL，可用环境变量 KANBAN_AI_MODEL 覆盖。
+ * 模型见 _lib/kanban.ts 的 DEFAULT_MODELS（前一个用不了时自动换下一个），
+ * 可用环境变量 KANBAN_AI_MODEL 指定。
  * 频率限制见 _lib/rate-limit.ts 的 KANBAN_* 规则。
  */
 
@@ -30,13 +31,15 @@ import {
 	type ArticleText,
 	buildChatMessages,
 	buildSummaryMessages,
-	DEFAULT_MODEL,
+	DEFAULT_MODELS,
 	type Emotion,
 	extractArticle,
 	extractModelText,
 	type KanbanRequest,
 	LIMITS,
+	MODEL_UNAVAILABLE_CODES,
 	type ModelMessage,
+	modelInputs,
 	parseKanbanRequest,
 	splitEmotion,
 	summaryCacheKey,
@@ -174,20 +177,12 @@ class ModelError extends Error {
 	}
 }
 
-async function runModel(
+async function runOnce(
 	env: Env & { AI: Ai },
+	model: string,
 	messages: ModelMessage[],
 	maxTokens: number,
 ): Promise<string> {
-	const model = env.KANBAN_AI_MODEL?.trim() || DEFAULT_MODEL;
-	const inputs: Record<string, unknown> = {
-		messages,
-		max_tokens: maxTokens,
-		temperature: 0.8,
-	};
-	// DeepSeek V4 默认先推理再回答，看板娘一句话用不着，关掉省额度也更快
-	if (/deepseek-v4/.test(model)) inputs.reasoning_effort = "none";
-
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<never>((_, reject) => {
 		timer = setTimeout(
@@ -196,20 +191,23 @@ async function runModel(
 		);
 	});
 	try {
-		// 模型名来自环境变量，类型上不是已知模型的字面量，所以换一个宽松的签名。
+		// 模型名不是已知模型的字面量，所以换一个宽松的签名。
 		// 保持 ai.run(...) 方法调用，this 才指向绑定（单元测试里的假绑定也依赖 this）
 		const ai = env.AI as unknown as {
 			run(model: string, inputs: unknown): Promise<unknown>;
 		};
-		const output = await Promise.race([ai.run(model, inputs), timeout]);
+		const output = await Promise.race([
+			ai.run(model, modelInputs(model, messages, maxTokens)),
+			timeout,
+		]);
 		return extractModelText(output);
 	} catch (err) {
 		if (err instanceof ModelError) throw err;
 		const message = err instanceof Error ? err.message : String(err);
 		console.error("Kanban: model call failed", model, message);
-		// 免费额度用完时 Workers AI 报 4006（daily free allocation），当作暂不可用
+		// 免费额度用完（3036 daily free allocation）、容量不足（3040 capacity）都当作暂不可用
 		throw new ModelError(
-			/4006|allocation|quota|capacity/i.test(message)
+			/3036|4006|allocation|quota|capacity/i.test(message)
 				? "unavailable"
 				: "upstream_error",
 			/\b(\d{4})\b/.exec(message)?.[1],
@@ -217,6 +215,31 @@ async function runModel(
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+/** 按顺序尝试模型，只有「这个模型用不了」才换下一个 */
+async function runModel(
+	env: Env & { AI: Ai },
+	messages: ModelMessage[],
+	maxTokens: number,
+): Promise<string> {
+	const configured = env.KANBAN_AI_MODEL?.trim();
+	const models = configured ? [configured] : DEFAULT_MODELS;
+	for (const [index, model] of models.entries()) {
+		try {
+			return await runOnce(env, model, messages, maxTokens);
+		} catch (err) {
+			const last = index === models.length - 1;
+			if (
+				last ||
+				!(err instanceof ModelError) ||
+				!MODEL_UNAVAILABLE_CODES.has(err.detail ?? "")
+			) {
+				throw err;
+			}
+		}
+	}
+	throw new ModelError("unavailable");
 }
 
 /** 真正调用模型前再扣每日额度，命中缓存的请求不算 */

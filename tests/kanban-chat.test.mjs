@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	DEFAULT_MODEL,
+	DEFAULT_MODELS,
 	extractArticle,
 	isArticlePath,
+	modelInputs,
 	parseKanbanRequest,
 	splitEmotion,
 } from "../functions/_lib/kanban.ts";
@@ -169,8 +170,8 @@ test("summary reads the article from static assets, not from the client", async 
 
 	assert.equal(ai.calls.length, 1);
 	const { model, inputs } = ai.calls[0];
-	assert.equal(model, DEFAULT_MODEL);
-	assert.equal(inputs.reasoning_effort, "none");
+	assert.equal(model, DEFAULT_MODELS[0]);
+	assert.deepEqual(inputs.chat_template_kwargs, { enable_thinking: false });
 	const prompt = inputs.messages.map((m) => m.content).join("\n");
 	assert.match(prompt, /《Rust & 我》/);
 	assert.match(prompt, /嵌套段落/);
@@ -246,4 +247,54 @@ test("maps Workers AI failures to stable error codes", async () => {
 	result = await call({ intent: "chat", message: "hi" }, { AI: fakeAI({ response: "  " }) });
 	assert.equal(result.status, 500);
 	assert.equal(result.json.error, "upstream_error");
+});
+
+test("modelInputs turns off step-by-step reasoning per model family", () => {
+	const messages = [{ role: "user", content: "hi" }];
+	assert.deepEqual(modelInputs("@cf/zai-org/glm-4.7-flash", messages, 100).chat_template_kwargs, {
+		enable_thinking: false,
+	});
+	assert.equal(
+		modelInputs("@cf/deepseek-ai/deepseek-v4.1-flash-1017", messages, 100).reasoning_effort,
+		"none",
+	);
+	const plain = modelInputs("@cf/meta/llama-3.1-8b-instruct", messages, 100);
+	assert.deepEqual(Object.keys(plain).sort(), ["max_tokens", "messages", "temperature"]);
+});
+
+test("falls back to the next default model when one needs the Workers Paid plan", async () => {
+	const ai = fakeAI((model) => {
+		if (model === DEFAULT_MODELS[0]) {
+			throw new Error("5035: This model requires a Workers Paid plan.");
+		}
+		return { response: "换个模型也能聊。[happy]" };
+	});
+	const { status, json } = await call({ intent: "chat", message: "hi" }, { AI: ai });
+	assert.equal(status, 200);
+	assert.deepEqual(json, { text: "换个模型也能聊。", emotion: "happy" });
+	assert.deepEqual(
+		ai.calls.map((c) => c.model),
+		DEFAULT_MODELS.slice(0, 2),
+	);
+});
+
+test("does not switch models for capacity or quota errors, nor when a model is pinned", async () => {
+	const busy = fakeAI(() => {
+		throw new Error("3040: Capacity temporarily exceeded, please try again.");
+	});
+	let result = await call({ intent: "chat", message: "hi" }, { AI: busy });
+	assert.equal(result.status, 503);
+	assert.equal(result.json.error, "unavailable");
+	assert.equal(busy.calls.length, 1);
+
+	const pinned = fakeAI(() => {
+		throw new Error("5035: This model requires a Workers Paid plan.");
+	});
+	result = await call(
+		{ intent: "chat", message: "hi" },
+		{ AI: pinned, KANBAN_AI_MODEL: "@cf/zai-org/glm-5.2" },
+	);
+	assert.equal(result.status, 500);
+	assert.deepEqual(result.json, { error: "upstream_error", detail: "5035" });
+	assert.equal(pinned.calls.length, 1);
 });
