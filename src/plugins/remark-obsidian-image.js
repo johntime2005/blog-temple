@@ -55,9 +55,7 @@ function resolveImageUrl(link, filePath) {
 		}
 	}
 
-	console.warn(
-		`[WARN] Obsidian image not found: ${link} (in ${postDir})`,
-	);
+	console.warn(`[WARN] Obsidian image not found: ${link} (in ${postDir})`);
 	return `./images/${link}`;
 }
 

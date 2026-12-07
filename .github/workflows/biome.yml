@@ -18,10 +18,10 @@ jobs:
         with:
           node-version: 20
 
+      # 不写 version：从 pnpm-lock.yaml（找不到再读 package.json）取项目固定的版本，
+      # 和本地 pnpm lint 用同一个 Biome。用 latest 会因为格式规则变化而误报
       - name: Setup Biome
         uses: biomejs/setup-biome@f382a98e582959e6aaac8e5f8b17b31749018780 # v2.5.0
-        with:
-          version: latest
 
       - name: Run Biome
         run: biome ci ./src --reporter=github

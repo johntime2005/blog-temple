@@ -169,7 +169,10 @@ async function deleteCategory(id: string) {
 	isProcessing = true;
 	// 分类文件按 slug 定位（src/content/categories/<slug>.md），一并传给服务端
 	const target = localCategories.find((c) => c.id === id);
-	const result = await apiCall("delete", { categoryId: id, slug: target?.slug });
+	const result = await apiCall("delete", {
+		categoryId: id,
+		slug: target?.slug,
+	});
 	if (result.success) {
 		localCategories = localCategories.filter((c) => c.id !== id);
 		showToast(result.message || "分类已删除");

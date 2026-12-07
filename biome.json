@@ -14,7 +14,10 @@
       "!**/dist/**/*",
       "!**/node_modules/**/*",
       "!**/src/constants/icons.ts",
-      "!**/src/constants/lqips.json"
+      "!**/src/constants/lqips.json",
+      "!**/src/utils/icon-bundle.ts",
+      "!**/src/data/friends.json",
+      "!**/src/data/syncConfig.json"
     ]
   },
   "formatter": {
