@@ -117,7 +117,7 @@ const hasChildren = processedLink.children && processedLink.children.length > 0;
 
 <script>
 	// 键盘导航支持
-	document.addEventListener('DOMContentLoaded', function() {
+	function initDropdownKeyboard() {
 		const dropdowns = document.querySelectorAll('[data-dropdown]');
 		
 		dropdowns.forEach(dropdown => {
@@ -174,7 +174,19 @@ const hasChildren = processedLink.children && processedLink.children.length > 0;
 				}
 			});
 		});
-	});
+	}
+
+	// Swup 每次换页都会重新执行本脚本。导航栏不随换页替换，第一次绑定的监听一直有效，
+	// 所以只绑定一次。以前无条件注册 DOMContentLoaded：换页时它早已触发过，
+	// 注册的监听永远不会执行，只会越积越多
+	if (!window.__fireflyDropdownKeyboardBound) {
+		window.__fireflyDropdownKeyboardBound = true;
+		if (document.readyState === 'loading') {
+			document.addEventListener('DOMContentLoaded', initDropdownKeyboard);
+		} else {
+			initDropdownKeyboard();
+		}
+	}
 	
 	function toggleDropdown(_dropdown: Element, trigger: Element, menu: Element) {
 		const isOpen = trigger.getAttribute('aria-expanded') === 'true';

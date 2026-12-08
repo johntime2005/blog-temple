@@ -84,6 +84,10 @@ const textData = Array.isArray(text) ? JSON.stringify(text) : text;
     }
 
     private type() {
+      // Swup 换页会把整个 #banner-overlay-container 换成新页面的，旧元素脱离文档后
+      // 没人再调用它的 destroy()。这里自己停下，否则每换一页就多一条停不下来的定时器循环
+      if (!this.element.isConnected) return;
+
       const currentText = this.getCurrentText();
       const segments = this.segmentText(currentText);
 

@@ -17,6 +17,9 @@ declare global {
 		__fireflyFontManagerInit?: boolean;
 		__fireflyCoverImageBound?: boolean;
 		__fireflyRssCopyHooked?: boolean;
+		__fireflyDropdownKeyboardBound?: boolean;
+		__fireflyMobileDropdownBound?: boolean;
+		__fireflyResponsivePaginationInit?: boolean;
 		/** /api/config/announcement 的响应，整页加载时只请求一次 */
 		__fireflyAnnouncementOverride?: Promise<{
 			source?: string;
@@ -35,9 +38,6 @@ declare global {
 		initSemifullScrollDetection?: () => void;
 		semifullScrollHandler?: () => void;
 		iconifyLoaded?: boolean;
-		__iconifyLoader?: {
-			load: () => Promise<void>;
-		};
 		pagefind: {
 			search: (query: string) => Promise<{
 				results: Array<{

@@ -215,6 +215,6 @@ function renderRandomPosts() {
   }
 }
 
+// 每次进入文章页，Swup 都会重新执行本脚本，换页后的渲染靠的就是这次重跑
 renderRandomPosts();
-document.addEventListener('swup:contentReplaced', renderRandomPosts);
 </script>

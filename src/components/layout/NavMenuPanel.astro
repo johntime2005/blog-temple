@@ -97,7 +97,7 @@ const processedLinks = Astro.props.links.map((link: NavBarLink) => ({
 </style>
 
 <script>
-    document.addEventListener('DOMContentLoaded', function() {
+    function initMobileDropdowns() {
         const mobileDropdowns = document.querySelectorAll('[data-mobile-dropdown]');
 
         mobileDropdowns.forEach(dropdown => {
@@ -127,5 +127,17 @@ const processedLinks = Astro.props.links.map((link: NavBarLink) => ({
                 trigger.setAttribute('aria-expanded', newState.toString());
             });
         });
-    });
+    }
+
+    // Swup 每次换页都会重新执行本脚本。导航栏不随换页替换，第一次绑定的监听一直有效，
+    // 所以只绑定一次。以前无条件注册 DOMContentLoaded：换页时它早已触发过，
+    // 注册的监听永远不会执行，只会越积越多
+    if (!window.__fireflyMobileDropdownBound) {
+        window.__fireflyMobileDropdownBound = true;
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initMobileDropdowns);
+        } else {
+            initMobileDropdowns();
+        }
+    }
 </script>

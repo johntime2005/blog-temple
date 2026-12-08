@@ -158,16 +158,19 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
 - 文章 URL（`/posts/<entry.id>/`）和加密密钥都由 `entry.id` 决定。`entry.id` 来自文件相对 `src/content/posts/` 的路径，例如 `diary/2024-01-01-日记`。所以子目录会出现在 URL 里，移动或重命名文件会同时改变 URL 和密钥。
 - `src/content/posts/diary` 是一个 git submodule，指向私有仓库 `blog-diary-private`，本地通常没有检出（`git submodule status` 显示 `-`）。构建不依赖它，不要在里面新建文件，CMS 也会排除这个目录。
 - Markdown 管线：`src/plugins/` 下的 remark/rehype 插件在 `astro.config.mjs` 的 `markdown` 段注册，注册顺序会影响结果。代码块由 Expressive Code 渲染，配置在 `src/config/expressiveCodeConfig.ts`。
+- `rehype-mermaid`、`rehype-plantuml` 用 `?raw` 把渲染脚本原样注入文章。Astro 的内容缓存（`node_modules/.astro`）只在 Astro 配置、`src/content.config.ts` 或 Astro 版本变化时清空，其中 Astro 配置按 JSON 序列化比较，插件函数不参与：只改这类被注入的文件，已缓存的文章仍是旧内容。所以 `astro.config.mjs` 把脚本内容的哈希作为插件参数传入，新增同类插件时照此处理。
 
 ### 前端
 
 - 根布局是 `src/layouts/Layout.astro`，主栅格布局是 `MainGridLayout.astro`（左侧栏 + 正文 + 右侧栏）。
 - 页面切换用 Swup，只替换 `astro.config.mjs` 中 `containers` 列出的容器（`#swup-container`、左右侧栏、浮动 TOC 等），其余 DOM 跨页面保留。每页都要重新初始化的脚本，必须注册到 `window.swup.hooks.on("content:replace", …)`，不能只在首次加载时执行一次，写法参考 `Layout.astro`。
-- 反过来，`@swup/scripts-plugin` 每次换页都会把**整个文档**里没有 `data-swup-ignore-script` 的脚本重新执行一遍，容器外的也不例外（带 `src` 的 module 脚本除外）。要注意四点：
+- 反过来，`@swup/scripts-plugin` 每次换页都会把**整个文档**里没有 `data-swup-ignore-script` 的脚本重新执行一遍，容器外的也不例外（带 `src` 的 module 脚本除外）。要注意五点：
   - Cloudflare 在边缘注入的脚本也会被重跑，比如 body 末尾的机器人检测（JS Detections）脚本，每跑一次就多一个隐藏 iframe。这类脚本不在构建产物里，本地看不到，由 `src/utils/edge-scripts.ts` 在页面加载时打上 `data-swup-ignore-script`。发现新的边缘注入脚本时，把特征加进它的 `RUN_ONCE_MARKERS`。
   - `define:vars` 会让 Astro 丢掉 script 上的其他属性，`data-swup-ignore-script` 也会被丢掉，加了不起作用。
-  - 脚本里往 `window`/`document` 注册监听、包装全局函数时，要用 `window.__firefly…` 之类的标记保证只做一次（参考 `BackToTop.astro`、`FloatingTOC.astro`），也不要在顶层把已有的全局状态重置掉。否则每换一页就多叠加一组，处理次数越来越多。
+  - 脚本里往 `window`/`document` 注册监听、包装全局函数时，要用 `window.__firefly…` 之类的标记保证只做一次（参考 `BackToTop.astro`、`FloatingTOC.astro`），也不要在顶层把已有的全局状态重置掉。否则每换一页就多叠加一组，处理次数越来越多。容器里的元素换页后会被整个替换，绑在旧元素上的 `setTimeout`/`requestAnimationFrame` 循环也一样会越积越多，要能自己停下（检查 `isConnected`，参考 `features/TypewriterText.astro`）。
+  - 重跑时 `DOMContentLoaded` 早已触发过，无条件注册它的监听永远不会执行，只会越积越多。只需初始化一次的，写成「标记 + `document.readyState` 判断」（参考 `layout/DropdownMenu.astro`）。
   - Swup 4 只派发 `swup:content:replace`、`swup:page:view` 这类 `swup:<hook>` 事件，旧写法 `swup:contentReplaced` 永远不会触发。
+- 页面文件里写在 `</MainGridLayout>` 之后的内容（包括 `<script>`）会落到 `<body>` 末尾、换页容器之外：从别的页面换页进来时不会被插入，直接打开那一页后又会一直留在文档里、每次换页都重跑。页面自己的脚本要写在布局里面（参考 `pages/anime.astro`）。
 - 音乐播放器的视图逻辑在 `src/utils/music-player-view.ts`，整页只加载一份，按 `data-music-view` 初始化每个组件；`MusicPlayer.astro` 只负责模板。
 - Svelte 组件用 Svelte 5 runes（`$props()`、`$state`、`$derived`）。少数旧组件还在用 `export let`，新代码不要再用。
 - `src/components/` 根目录和子目录（`controls/`、`layout/`）里有几组同名组件。有的根目录副本已经没人引用，比如 `ArchivePanel.svelte`、`Search.svelte`、`LightDarkSwitch.svelte`、`PostPage.astro`；有的两份都在用，比如 `PostCard.astro`、`PostMeta.astro`。改之前先 grep 实际的 import 路径。

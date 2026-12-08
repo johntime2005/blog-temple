@@ -34,7 +34,11 @@ const scriptInjectedTrees = new WeakSet();
  *
  * @returns {(tree: import('hast').Root) => void} rehype transformer
  */
-export function rehypePlantuml() {
+/**
+ * @param {{ renderScriptHash?: string }} [_options] 插件本身不用。astro.config.mjs 传入渲染脚本的哈希，
+ *   让 Astro 的内容缓存在脚本变化时失效
+ */
+export function rehypePlantuml(_options) {
 	return (tree) => {
 		let foundAny = false;
 

@@ -9,6 +9,7 @@
 	// 记录当前主题状态，避免不必要的重新渲染
 	let currentTheme = null;
 	let isRendering = false; // 防止并发渲染
+	let renderPending = false; // 渲染进行中又收到的请求，结束后补渲染一次
 	let retryCount = 0;
 	const MAX_RETRIES = 3;
 	const RETRY_DELAY = 1000; // 1秒
@@ -160,6 +161,15 @@
 				setTimeout(() => renderMermaidDiagrams(), 200);
 			}
 		});
+
+		// 密码保护的文章（EncryptedContent）解密后才把图表插进页面，那时 astro:page-load 早已触发过，
+		// 解密完成时会派发 password:decrypted，在这里补一次渲染。Mermaid 还没加载完时不用管，
+		// initializeMermaid() 加载完成后会渲染页面上的全部图表
+		document.addEventListener("password:decrypted", () => {
+			if (!window.mermaid) return;
+			retryCount = 0;
+			renderMermaidDiagrams();
+		});
 	}
 
 	async function initializeMermaid() {
@@ -193,8 +203,10 @@
 	}
 
 	async function renderMermaidDiagrams() {
-		// 防止并发渲染
+		// 防止并发渲染。正在渲染时不能直接丢掉这次请求：它可能是为了刚插进页面的图表
+		// （比如密码文章解密后）或刚切换的主题，先记下来，本轮结束后再渲染一次
 		if (isRendering) {
+			renderPending = true;
 			return;
 		}
 
@@ -337,6 +349,10 @@
 			}
 		} finally {
 			isRendering = false;
+			if (renderPending) {
+				renderPending = false;
+				setTimeout(() => renderMermaidDiagrams(), 0);
+			}
 		}
 	}
 

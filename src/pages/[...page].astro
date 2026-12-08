@@ -35,7 +35,7 @@ const len = page.data.length;
 
 <script>
   // 响应式分页处理脚本
-  document.addEventListener("DOMContentLoaded", function () {
+  function initResponsivePagination() {
     // 如果启用了响应式分页，添加相应的CSS类
     const responsiveEnabled = true; // ${siteConfig.pagination.responsive}
     if (responsiveEnabled) {
@@ -59,7 +59,19 @@ const len = page.data.length;
         }, 250);
       });
     }
-  });
+  }
+
+  // 本脚本直接挂在 body 下、不在换页容器里，从首页进入后会一直留在页面上，Swup 每次换页
+  // 都会重新执行它。body 不随换页替换，设备类名和 resize 监听只需要设置一次。以前无条件
+  // 注册 DOMContentLoaded：换页时它早已触发过，注册的监听永远不会执行，只会越积越多
+  if (!window.__fireflyResponsivePaginationInit) {
+    window.__fireflyResponsivePaginationInit = true;
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initResponsivePagination);
+    } else {
+      initResponsivePagination();
+    }
+  }
 
   function getDeviceType() {
     if (typeof window === "undefined") return "desktop";

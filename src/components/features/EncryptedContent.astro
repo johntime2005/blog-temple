@@ -95,11 +95,11 @@ const labels = {
     contentEl.innerHTML = html;
     contentEl.classList.remove('hidden');
     ui.classList.add('hidden');
-    // Scripts injected via innerHTML are inert — re-create them so they execute
-    // Reset mermaid singleton so its render script re-initializes after decryption
-    if (typeof window.mermaidInitialized !== 'undefined') {
-      window.mermaidInitialized = false;
-    }
+    // Scripts injected via innerHTML are inert — re-create them so they execute.
+    // 不要重置 window.mermaidInitialized：Mermaid 已初始化时，重新执行的渲染脚本会直接返回，
+    // 由已有实例响应下面派发的 password:decrypted 渲染新插入的图表。重置会让它整套重新初始化，
+    // 每解密一次（再次访问时会用 sessionStorage 里的密码自动解密）就多一组主题 MutationObserver
+    // 和 astro:page-load、visibilitychange 监听
     var scripts = contentEl.querySelectorAll('script');
     for (var i = 0; i < scripts.length; i++) {
       var old = scripts[i];

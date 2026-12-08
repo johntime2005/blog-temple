@@ -52,6 +52,7 @@ const COLLECTION_TYPES = {
   description={i18n(I18nKey.animeSubtitle)}
 >
   <div
+    id="anime-page"
     class="flex w-full rounded-[var(--radius-large)] overflow-hidden relative min-h-32"
   >
     <div class="card-base z-10 px-9 py-6 relative w-full">
@@ -251,8 +252,12 @@ const COLLECTION_TYPES = {
       </div>
     </div>
   </div>
-</MainGridLayout>
 
+{/*
+  脚本放在布局里面，也就是 #swup-container 里：随本页一起插入和移除。
+  放在 </MainGridLayout> 后面会落到 <body> 末尾、换页容器之外：从别的页面换页进来时不会执行，
+  页面一直停在加载状态；直接打开本页后又会留在文档里，之后每次换页都重新执行一遍
+*/}
 <script
   is:inline
   define:vars={{
@@ -301,8 +306,17 @@ const COLLECTION_TYPES = {
 <script is:inline>
   // 避免重复声明
   if (typeof window.AnimePageManager === "undefined") {
+    // Bangumi 返回的条目名、简介、标签由社区编辑，评论由用户填写，拼进 innerHTML 前先转义
+    const escapeHtml = (value) =>
+      String(value ?? "").replace(
+        /[&<>"']/g,
+        (c) =>
+          ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+      );
+
     window.AnimePageManager = class AnimePageManager {
       constructor() {
+        this.root = document.getElementById("anime-page");
         this.config = window.animePageConfig;
         this.currentPage = 1;
         this.statusFilter = "all";
@@ -315,6 +329,8 @@ const COLLECTION_TYPES = {
       }
 
       init() {
+        if (!this.root) return;
+
         // 检查是否配置了用户ID
         if (this.config.userId === "your-user-id") {
           this.showUnconfiguredState();
@@ -346,9 +362,17 @@ const COLLECTION_TYPES = {
         // 静态HTML已处理筛选按钮，无需动态生成
       }
 
+      // 离开本页后根元素会被换出文档，这时仍在进行的请求不能再往页面上写，
+      // 否则会写进下一次进入本页时新建的元素里
+      isActive() {
+        return !!this.root && this.root.isConnected;
+      }
+
       bindEvents() {
+        // 点击都委托给本页的根元素：换页时它随内容一起被替换，监听也跟着消失，
+        // 不会在 document 上越积越多
         // 筛选按钮事件
-        document.addEventListener("click", (e) => {
+        this.root.addEventListener("click", (e) => {
           const filterTag = e.target.closest(".filter-tag");
           if (filterTag) {
             e.preventDefault();
@@ -374,7 +398,7 @@ const COLLECTION_TYPES = {
           });
 
         // 分页事件委托
-        document.addEventListener("click", (e) => {
+        this.root.addEventListener("click", (e) => {
           // 查找最近的 page-btn 或 page-btn-mobile 元素
           const pageBtn = e.target.closest(".page-btn, .page-btn-mobile");
           if (pageBtn) {
@@ -386,19 +410,28 @@ const COLLECTION_TYPES = {
           }
         });
 
-        // 窗口大小变化时重新渲染分页
-        let resizeTimeout;
-        window.addEventListener("resize", () => {
-          clearTimeout(resizeTimeout);
-          resizeTimeout = setTimeout(() => {
-            if (this.totalPages > 1) {
-              this.renderPagination();
-            }
-          }, 150);
-        });
+        // 窗口大小变化时重新渲染分页。window 上的监听只注册一次，
+        // 交给当前页面上的实例处理
+        if (!window.__fireflyAnimeResizeBound) {
+          window.__fireflyAnimeResizeBound = true;
+          let resizeTimeout;
+          window.addEventListener("resize", () => {
+            clearTimeout(resizeTimeout);
+            resizeTimeout = setTimeout(() => {
+              const manager = window.__animePageManager;
+              if (manager?.isActive() && manager.totalPages > 1) {
+                manager.renderPagination();
+              }
+            }, 150);
+          });
+        }
       }
 
       async loadData() {
+        // 只认最后一次请求的结果：连续点筛选或翻页时，先发出的慢请求不能覆盖后来的结果；
+        // 离开本页后返回的请求也不再处理
+        const seq = (this.loadSeq = (this.loadSeq || 0) + 1);
+        const isCurrent = () => this.isActive() && seq === this.loadSeq;
         try {
           this.showLoading();
 
@@ -415,10 +448,13 @@ const COLLECTION_TYPES = {
             limit: this.config.pageSize,
             offset: (this.currentPage - 1) * this.config.pageSize,
           });
+          if (!isCurrent()) return;
 
           if (result.data && result.data.length > 0) {
-            this.animeData = await this.processCollectionData(result.data);
-            this.totalCount = result.total || result.data.length;
+            const animeData = await this.processCollectionData(result.data);
+            if (!isCurrent()) return;
+            this.animeData = animeData;
+            this.totalCount = Number(result.total) || result.data.length;
             this.totalPages = Math.ceil(this.totalCount / this.config.pageSize);
 
             this.renderAnimeGrid();
@@ -432,6 +468,7 @@ const COLLECTION_TYPES = {
             this.showEmpty();
           }
         } catch (error) {
+          if (!isCurrent()) return;
           console.error("Failed to load anime data:", error);
           this.showError(
             window.animePageConfig?.pagination?.loadFailed || "Load failed",
@@ -472,16 +509,21 @@ const COLLECTION_TYPES = {
 
             return {
               id: item.subject_id,
-              title: subject?.name_cn || subject?.name || "Unknown Title",
-              originalTitle: subject?.name || "",
-              cover:
+              title: escapeHtml(
+                subject?.name_cn || subject?.name || "Unknown Title",
+              ),
+              originalTitle: escapeHtml(subject?.name || ""),
+              cover: escapeHtml(
                 subject?.images?.large ||
-                subject?.images?.medium ||
-                "/assets/anime/default.webp",
-              description: subject?.summary || subject?.short_summary || "",
-              userRating: item.rate || 0,
-              score: subject?.rating?.score || 0,
-              rank: subject?.rating?.rank || 0,
+                  subject?.images?.medium ||
+                  "/assets/anime/default.webp",
+              ),
+              description: escapeHtml(
+                subject?.summary || subject?.short_summary || "",
+              ),
+              userRating: Number(item.rate) || 0,
+              score: Number(subject?.rating?.score) || 0,
+              rank: Number(subject?.rating?.rank) || 0,
               status: collectionType?.key || "unknown",
               statusText:
                 collectionType?.name ||
@@ -489,13 +531,15 @@ const COLLECTION_TYPES = {
                 "Unknown",
               statusIcon: collectionType?.icon || "?",
               statusColor: collectionType?.color || "gray",
-              progress: item.ep_status || 0,
-              totalEpisodes: subject?.eps || 0,
+              progress: Number(item.ep_status) || 0,
+              totalEpisodes: Number(subject?.eps) || 0,
               year: subject?.date ? new Date(subject.date).getFullYear() : 0,
-              tags: subject?.tags?.slice(0, 5).map((tag) => tag.name) || [],
-              link: `https://bgm.tv/subject/${item.subject_id}`,
+              tags:
+                subject?.tags?.slice(0, 5).map((tag) => escapeHtml(tag.name)) ||
+                [],
+              link: `https://bgm.tv/subject/${encodeURIComponent(item.subject_id)}`,
               type: item.type,
-              comment: item.comment || "",
+              comment: escapeHtml(item.comment || ""),
             };
           }),
         );
@@ -844,9 +888,10 @@ const COLLECTION_TYPES = {
     };
   }
 
-  // 直接初始化
-  new window.AnimePageManager();
+  // 每次进入本页（整页加载或 Swup 换页）都会执行一次，新建一个实例接管页面
+  window.__animePageManager = new window.AnimePageManager();
 </script>
+</MainGridLayout>
 
 <style>
   @reference "../styles/main.css";

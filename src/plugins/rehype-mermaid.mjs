@@ -11,7 +11,11 @@ function extractText(node) {
 	return "";
 }
 
-export function rehypeMermaid() {
+/**
+ * @param {{ renderScriptHash?: string }} [_options] 插件本身不用。astro.config.mjs 传入渲染脚本的哈希，
+ *   让 Astro 的内容缓存在脚本变化时失效
+ */
+export function rehypeMermaid(_options) {
 	return (tree) => {
 		visit(tree, "element", (node) => {
 			if (

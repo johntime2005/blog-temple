@@ -177,11 +177,6 @@ const stats = [
     }
   }
 
-  // 页面加载时更新
+  // 页面加载时更新。Swup 每次换页都会重新执行本脚本，换页后的更新靠的就是这次重跑
   updateDynamicStats();
-
-  // 页面切换时重新更新
-  document.addEventListener("swup:contentReplaced", () => {
-    setTimeout(updateDynamicStats, 100);
-  });
 </script>

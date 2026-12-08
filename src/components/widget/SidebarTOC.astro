@@ -79,11 +79,6 @@ const { headings: _headings = [], class: className, style } = Astro.props;
     initSidebarTOC();
   }
 
-  // 页面切换时重新初始化
-  document.addEventListener("swup:contentReplaced", () => {
-    setTimeout(initSidebarTOC, 100);
-  });
-  
   // Astro 页面切换事件
   document.addEventListener("astro:page-load", () => {
     setTimeout(initSidebarTOC, 100);

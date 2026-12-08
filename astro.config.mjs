@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setMaxListeners } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -100,6 +101,17 @@ function isNoIndexPage(pageUrl) {
 		);
 	}
 	return false;
+}
+
+// rehype-mermaid、rehype-plantuml 把各自的渲染脚本（?raw 导入）原样注入每篇带图表的文章。
+// Astro 的内容缓存（node_modules/.astro）只在 Astro 配置、内容集合配置或 Astro 版本变化时才清空，
+// 其中 Astro 配置按 JSON 序列化比较，插件函数不参与，所以只改脚本时，已缓存的文章仍带着旧脚本。
+// 把脚本内容的哈希作为插件参数，脚本一改缓存就失效
+function fileHash(path) {
+	return createHash("sha256")
+		.update(readFileSync(fileURLToPath(new URL(path, import.meta.url))))
+		.digest("hex")
+		.slice(0, 16);
 }
 
 // https://astro.build/config
@@ -293,8 +305,18 @@ export default defineConfig({
 			[rehypeKatex, { katex }],
 			[rehypeCallouts, { theme: siteConfig.rehypeCallouts.theme }],
 			rehypeSlug,
-			rehypeMermaid,
-			rehypePlantuml,
+			[
+				rehypeMermaid,
+				{
+					renderScriptHash: fileHash("./src/plugins/mermaid-render-script.js"),
+				},
+			],
+			[
+				rehypePlantuml,
+				{
+					renderScriptHash: fileHash("./src/plugins/plantuml-render-script.js"),
+				},
+			],
 			rehypeFigure,
 			[rehypeExternalLinks, { siteUrl: siteConfig.site_url }],
 			[rehypeEmailProtection, { method: "base64" }], // 邮箱保护插件，支持 'base64' 或 'rot13'
