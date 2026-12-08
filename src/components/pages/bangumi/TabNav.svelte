@@ -25,16 +25,35 @@ function handleHashChange() {
 	}
 }
 
+// 挂载时所在页面的路径，用来判断点击时是不是正在换页离开
+let mountedPath = "";
+
 $effect(() => {
+	mountedPath = window.location.pathname;
 	window.addEventListener("hashchange", handleHashChange);
 	return () => window.removeEventListener("hashchange", handleHashChange);
 });
 
 function clickTab(tabId: string) {
 	onTabChange(tabId);
+	// 正在换页离开本页（地址栏已经指向目标页，旧内容还没被换下）时不改历史记录，
+	// 否则改写的是目标页的那条记录
+	if (mountedPath && window.location.pathname !== mountedPath) return;
 	const nextHash = `#${encodeURIComponent(tabId)}`;
 	if (window.location.hash !== nextHash) {
-		window.history.replaceState(null, "", nextHash);
+		// 保留 Swup 写在当前历史记录上的 state，只更新地址（照 Swup 自己更新记录的方式）。
+		// state 被清成 null 的记录，离开本页后再后退回来时会被 Swup 跳过，地址栏变了页面却不变
+		const url = `${window.location.pathname}${window.location.search}${nextHash}`;
+		window.history.replaceState(
+			{
+				...(window.history.state ?? {}),
+				url,
+				random: Math.random(),
+				source: "swup",
+			},
+			"",
+			nextHash,
+		);
 	}
 }
 </script>

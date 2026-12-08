@@ -159,6 +159,8 @@ async function loadDynamicData() {
 	dynamicTabs = newTabs;
 	dynamicData = newData;
 	activeTab = newTabs[0].id;
+	// 动态模式的标签要等数据加载完才有，这时再按地址里的 hash 恢复
+	restoreTabFromHash();
 	fetchLoading = false;
 
 	const now = new Date();
@@ -166,18 +168,17 @@ async function loadDynamicData() {
 	updateTimestamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
-// 从 URL hash 恢复 tab
+// 从 URL hash 恢复 tab。动态模式在挂载时还没有标签，匹配不上，
+// 由 loadDynamicData() 加载完数据后再调用一次
 function restoreTabFromHash() {
-	if (!isDynamic) {
-		const hash = window.location.hash.replace(/^#/, "");
-		if (hash) {
-			try {
-				const decoded = decodeURIComponent(hash);
-				if (tabs.some((t) => t.id === decoded)) {
-					activeTab = decoded;
-				}
-			} catch {}
-		}
+	const hash = window.location.hash.replace(/^#/, "");
+	if (hash) {
+		try {
+			const decoded = decodeURIComponent(hash);
+			if (tabs.some((t) => t.id === decoded)) {
+				activeTab = decoded;
+			}
+		} catch {}
 	}
 }
 
@@ -186,6 +187,20 @@ onMount(async () => {
 	if (isDynamic) {
 		await loadDynamicData();
 	}
+});
+
+// 停在某个标签页时点导航栏的「番组」：Swup 把它当成指向当前页的链接，只把地址里的 #标签
+// 去掉、滚回顶部，标签不会跟着变。这里回到默认的第一个标签，让页面和地址一致。
+// Swup 在默认处理之后才派发 swup:link:self，这时地址里的 hash 已经去掉了
+$effect(() => {
+	const onLinkSelf = () => {
+		if (tabs.length > 0) {
+			activeTab = tabs[0].id;
+		}
+		restoreTabFromHash();
+	};
+	document.addEventListener("swup:link:self", onLinkSelf);
+	return () => document.removeEventListener("swup:link:self", onLinkSelf);
 });
 </script>
 

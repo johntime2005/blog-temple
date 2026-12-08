@@ -162,13 +162,8 @@ export default defineConfig({
 			updateHead: true,
 			updateBodyClass: false,
 			globalInstance: true,
-			// 滚动相关配置优化
-			resolveUrl: (url) => url,
-			animateHistoryBrowsing: false,
-			skipPopStateHandling: (event) => {
-				// 跳过锚点链接的处理，让浏览器原生处理
-				return event.state?.url?.includes("#");
-			},
+			// @swup/astro 只认上面这些它自己的选项，再转成 Swup 的配置和插件。resolveUrl、
+			// skipPopStateHandling、animateHistoryBrowsing 这类 Swup 原生选项写在这里会被直接丢掉，不起作用
 		}),
 
 		icon({

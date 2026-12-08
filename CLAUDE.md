@@ -171,6 +171,8 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
   - 重跑时 `DOMContentLoaded` 早已触发过，无条件注册它的监听永远不会执行，只会越积越多。只需初始化一次的，写成「标记 + `document.readyState` 判断」（参考 `layout/DropdownMenu.astro`）。
   - Swup 4 只派发 `swup:content:replace`、`swup:page:view` 这类 `swup:<hook>` 事件，旧写法 `swup:contentReplaced` 永远不会触发。
 - 页面文件里写在 `</MainGridLayout>` 之后的内容（包括 `<script>`）会落到 `<body>` 末尾、换页容器之外：从别的页面换页进来时不会被插入，直接打开那一页后又会一直留在文档里、每次换页都重跑。页面自己的脚本要写在布局里面（参考 `pages/anime.astro`）。
+- 页面脚本要改地址栏（筛选、翻页、切标签页）时，不要用 `pushState(null, …)` 或 `replaceState(null, …)`。Swup 只处理 `state.source` 为 `"swup"` 的历史记录，state 为 null 的记录在后退/前进时会被跳过，结果是地址变了，页面内容却不变。应该用 `replaceState` 保留原有 state，并写入 `source: "swup"`；改了路径或查询参数时还要同步 `swup.location`（参考 `pages/anime.astro`、`components/pages/bangumi/TabNav.svelte`）。
+- `astro.config.mjs` 里 `swup({...})` 只接受 @swup/astro 自己的选项，`resolveUrl`、`skipPopStateHandling` 这类 Swup 原生选项写在那里会被直接丢掉。
 - 音乐播放器的视图逻辑在 `src/utils/music-player-view.ts`，整页只加载一份，按 `data-music-view` 初始化每个组件；`MusicPlayer.astro` 只负责模板。
 - Svelte 组件用 Svelte 5 runes（`$props()`、`$state`、`$derived`）。少数旧组件还在用 `export let`，新代码不要再用。
 - `src/components/` 根目录和子目录（`controls/`、`layout/`）里有几组同名组件。有的根目录副本已经没人引用，比如 `ArchivePanel.svelte`、`Search.svelte`、`LightDarkSwitch.svelte`、`PostPage.astro`；有的两份都在用，比如 `PostCard.astro`、`PostMeta.astro`。改之前先 grep 实际的 import 路径。

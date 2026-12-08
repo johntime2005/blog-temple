@@ -349,8 +349,14 @@ const COLLECTION_TYPES = {
 
       parseUrlParams() {
         const urlParams = new URLSearchParams(window.location.search);
-        this.currentPage = parseInt(urlParams.get("page") || "1");
-        this.statusFilter = urlParams.get("status") || "all";
+        const page = Number.parseInt(urlParams.get("page") || "1", 10);
+        this.currentPage = Number.isInteger(page) && page > 0 ? page : 1;
+        // 只接受页面上有对应筛选按钮的状态，其他值按「全部」处理
+        const status = urlParams.get("status") || "all";
+        const known = Array.from(this.root.querySelectorAll(".filter-tag")).some(
+          (btn) => btn.dataset.status === status,
+        );
+        this.statusFilter = known ? status : "all";
       }
 
       initializeUI() {
@@ -358,8 +364,12 @@ const COLLECTION_TYPES = {
         this.bindEvents();
       }
 
+      // 按当前筛选状态高亮按钮。静态 HTML 默认高亮「全部」，
+      // 带 ?status= 打开或后退回到筛选结果时要改过来
       renderFilterButtons() {
-        // 静态HTML已处理筛选按钮，无需动态生成
+        this.root.querySelectorAll(".filter-tag").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.status === this.statusFilter);
+        });
       }
 
       // 离开本页后根元素会被换出文档，这时仍在进行的请求不能再往页面上写，
@@ -376,17 +386,8 @@ const COLLECTION_TYPES = {
           const filterTag = e.target.closest(".filter-tag");
           if (filterTag) {
             e.preventDefault();
-
-            // 移除其他按钮的active类
-            document.querySelectorAll(".filter-tag").forEach((btn) => {
-              btn.classList.remove("active");
-            });
-
-            // 添加active类到当前按钮
-            filterTag.classList.add("active");
-
-            const status = filterTag.dataset.status;
-            this.changeFilter(status);
+            // 按钮高亮由 changeFilter() 里的 renderFilterButtons() 更新
+            this.changeFilter(filterTag.dataset.status);
           }
         });
 
@@ -427,7 +428,8 @@ const COLLECTION_TYPES = {
         }
       }
 
-      async loadData() {
+      // pageFallback：这次加载是页码超出范围后自动换页重试的，不再继续换页，避免来回重试
+      async loadData(pageFallback = false) {
         // 只认最后一次请求的结果：连续点筛选或翻页时，先发出的慢请求不能覆盖后来的结果；
         // 离开本页后返回的请求也不再处理
         const seq = (this.loadSeq = (this.loadSeq || 0) + 1);
@@ -461,6 +463,18 @@ const COLLECTION_TYPES = {
             this.renderPagination();
             this.showDataState();
           } else {
+            // 地址里的页码超过了最后一页（比如收藏变少后打开以前的链接）：跳到最后一页
+            const total = Number(result.total) || 0;
+            if (total > 0 && this.currentPage > 1 && !pageFallback) {
+              this.currentPage = Math.max(
+                1,
+                Math.ceil(total / this.config.pageSize),
+              );
+              this.updateUrl();
+              this.loadData(true);
+              return;
+            }
+
             // 没有数据时显示空状态
             this.animeData = [];
             this.totalCount = 0;
@@ -469,6 +483,13 @@ const COLLECTION_TYPES = {
           }
         } catch (error) {
           if (!isCurrent()) return;
+          // offset 超过收藏总数时 Bangumi 返回 400，这时还不知道总数，回到第 1 页重新加载
+          if (error?.status === 400 && this.currentPage > 1 && !pageFallback) {
+            this.currentPage = 1;
+            this.updateUrl();
+            this.loadData(true);
+            return;
+          }
           console.error("Failed to load anime data:", error);
           this.showError(
             window.animePageConfig?.pagination?.loadFailed || "Load failed",
@@ -492,7 +513,9 @@ const COLLECTION_TYPES = {
         );
 
         if (!response.ok) {
-          throw new Error(`Bangumi API error: ${response.status}`);
+          const error = new Error(`Bangumi API error: ${response.status}`);
+          error.status = response.status;
+          throw error;
         }
 
         return await response.json();
@@ -833,6 +856,11 @@ const COLLECTION_TYPES = {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
 
+      // 筛选和翻页只更新当前这条历史记录，不新增记录。Swup 只处理 state.source 为 "swup"
+      // 的历史记录：原来用 pushState(null) 新增的记录，后退/前进时会被 Swup 跳过，地址栏变了，
+      // 页面内容却不变。这里照 Swup 自己更新记录的方式保留原有 state、写入新地址，
+      // 并同步 swup.location：否则停在筛选结果上点导航栏的「追番」时，Swup 会当成指向当前页，
+      // 只把地址栏改回 /anime/
       updateUrl() {
         const params = new URLSearchParams();
         if (this.currentPage > 1)
@@ -844,7 +872,26 @@ const COLLECTION_TYPES = {
         const search = params.toString();
         const newUrl = search ? `${newPath}?${search}` : newPath;
 
-        window.history.pushState(null, "", newUrl);
+        // 正在换页离开本页（地址栏已经指向目标页，旧内容还没被换下）时不改历史记录，
+        // 否则改写的是目标页的那条记录
+        if (window.location.pathname.replace(/\/$/, "") !== "/anime") {
+          return;
+        }
+
+        window.history.replaceState(
+          {
+            ...(window.history.state || {}),
+            url: newUrl,
+            random: Math.random(),
+            source: "swup",
+          },
+          "",
+          newUrl,
+        );
+        const swup = window.swup;
+        if (swup?.location?.constructor?.fromUrl) {
+          swup.location = swup.location.constructor.fromUrl(newUrl);
+        }
       }
 
       showLoading() {
