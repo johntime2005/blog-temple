@@ -10,9 +10,23 @@
 	let currentTheme = null;
 	let isRendering = false; // 防止并发渲染
 	let renderPending = false; // 渲染进行中又收到的请求，结束后补渲染一次
+	let mermaidReady = false; // initializeMermaid() 配置好 Mermaid 之后才允许渲染
+	let renderGeneration = 0; // 每次换页开始时加一，进行中的渲染发现它变了就停下
+	let leavingPage = false; // 从换页开始到新内容换上为止，不渲染即将被换下的图
 	let retryCount = 0;
 	const MAX_RETRIES = 3;
 	const RETRY_DELAY = 1000; // 1秒
+	const MAX_RENDER_ATTEMPTS = 3; // 单张图的渲染尝试次数
+
+	// 渲染结果按「主题 + 源码」缓存，换页回来或切回之前的主题时直接复用，不再重新渲染
+	const svgCache = new Map();
+	const SVG_CACHE_LIMIT = 30;
+	const LOADING_HTML =
+		'<div class="mermaid-loading">Rendering diagram...</div>';
+
+	// 已初始化 pan-zoom 的图表容器。svg-pan-zoom 把每个实例记在全局列表里，
+	// 换页后不销毁的话，被换下的整页 DOM 会一直留在内存里
+	const panZoomContainers = new Set();
 
 	// svg-pan-zoom 自定义事件处理器：
 	// 阻止所有 touch 事件避免与原生滚动冲突，仅通过 pointer 事件处理鼠标拖拽
@@ -155,7 +169,31 @@
 			}
 		});
 
-		// 监听页面可见性变化，页面重新可见时重新渲染
+		// 换页一开始就停止渲染：离场动画期间旧内容还在文档里，接着渲染会把换页拖慢好几秒。
+		// 新内容换上后，新页面的 astro:page-load 会重新开始渲染
+		document.addEventListener("swup:visit:start", () => {
+			renderGeneration++;
+			leavingPage = true;
+		});
+
+		document.addEventListener("swup:content:replace", () => {
+			leavingPage = false;
+			// 被换下的图表容器已经不在文档里，销毁它们的 pan-zoom 实例
+			for (const container of panZoomContainers) {
+				if (!container.isConnected) {
+					destroyPanZoom(container);
+				}
+			}
+		});
+
+		// 换页被取消。又点了别的链接时，Swup 会先取消当前这次再开始新的换页；
+		// 如果之后没有新的换页，就接着渲染当前页
+		document.addEventListener("swup:visit:abort", () => {
+			leavingPage = false;
+			setTimeout(() => renderMermaidDiagrams(), 100);
+		});
+
+		// 页面重新可见时补渲染。已按当前主题渲染好的图会被跳过，只处理之前失败或还没渲染的图
 		document.addEventListener("visibilitychange", () => {
 			if (!document.hidden) {
 				setTimeout(() => renderMermaidDiagrams(), 200);
@@ -166,7 +204,7 @@
 		// 解密完成时会派发 password:decrypted，在这里补一次渲染。Mermaid 还没加载完时不用管，
 		// initializeMermaid() 加载完成后会渲染页面上的全部图表
 		document.addEventListener("password:decrypted", () => {
-			if (!window.mermaid) return;
+			if (!mermaidReady) return;
 			retryCount = 0;
 			renderMermaidDiagrams();
 		});
@@ -189,6 +227,7 @@
 				errorLevel: "warn",
 				logLevel: "error",
 			});
+			mermaidReady = true;
 
 			// 渲染所有 Mermaid 图表
 			await renderMermaidDiagrams();
@@ -202,6 +241,22 @@
 		}
 	}
 
+	function sleep(ms) {
+		return new Promise((resolve) => setTimeout(resolve, ms));
+	}
+
+	// 渲染一张图，失败返回 null，由调用方决定是否重试
+	async function renderSvg(code, idSuffix) {
+		const id = `mermaid-${Date.now()}-${idSuffix}`;
+		try {
+			const { svg } = await window.mermaid.render(id, code);
+			return { id, svg };
+		} catch (error) {
+			console.warn(`Mermaid rendering attempt failed (${idSuffix}):`, error);
+			return null;
+		}
+	}
+
 	async function renderMermaidDiagrams() {
 		// 防止并发渲染。正在渲染时不能直接丢掉这次请求：它可能是为了刚插进页面的图表
 		// （比如密码文章解密后）或刚切换的主题，先记下来，本轮结束后再渲染一次
@@ -210,33 +265,50 @@
 			return;
 		}
 
-		// 检查 Mermaid 是否可用
-		if (!window.mermaid || typeof window.mermaid.render !== "function") {
-			console.warn("Mermaid not available, skipping render");
+		// initializeMermaid() 等 Mermaid 和 svg-pan-zoom 都加载完、配置好之后会渲染页面上的全部图表，
+		// 在那之前不渲染：提前渲染的图拿不到 pan-zoom，Mermaid 的配置也可能在渲染途中被它重置
+		if (!mermaidReady) {
+			return;
+		}
+
+		// 正在换页，即将被换下的图不用渲染，新页面的 astro:page-load 会重新开始
+		if (leavingPage) {
 			return;
 		}
 
 		isRendering = true;
-
-		// 主题切换前销毁旧的 pan-zoom 实例
-		destroyAllPanZoom();
+		const generation = renderGeneration;
+		const isStale = () => leavingPage || generation !== renderGeneration;
 
 		try {
-			const mermaidElements = document.querySelectorAll(
-				".mermaid[data-mermaid-code]",
-			);
-
-			if (mermaidElements.length === 0) {
-				isRendering = false;
+			if (!document.querySelector(".mermaid[data-mermaid-code]")) {
 				return;
 			}
 
 			// 延迟检测主题，确保 DOM 已经更新
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			await sleep(100);
+			if (isStale()) {
+				return;
+			}
 
 			const htmlElement = document.documentElement;
 			const isDark = htmlElement.classList.contains("dark");
 			const theme = isDark ? "dark" : "default";
+
+			// 已按当前主题渲染好的图不再重渲染：切回标签页、解密后补渲染时只处理新插入的图，
+			// 也不会重置这些图的缩放状态。上面等待期间可能已经换页，所以在这里才取页面上的图表。
+			// 空的 mermaid 代码块不处理，和以前一样留空
+			let queue = Array.from(
+				document.querySelectorAll(".mermaid[data-mermaid-code]"),
+			).filter(
+				(element) =>
+					element.getAttribute("data-mermaid-code").trim() !== "" &&
+					element.getAttribute("data-mermaid-theme") !== theme,
+			);
+
+			if (queue.length === 0) {
+				return;
+			}
 
 			// 更新 Mermaid 主题（只需要更新一次）
 			window.mermaid.initialize({
@@ -258,87 +330,105 @@
 				logLevel: "error",
 			});
 
-			// 批量渲染所有图表，添加重试机制
-			const renderPromises = Array.from(mermaidElements).map(
-				async (element, index) => {
-					let attempts = 0;
-					const maxAttempts = 3;
+			// 还没有图的先统一显示加载状态，免得排在后面的图轮到之前一直露着源码。
+			// 切换主题时已有的图保留旧主题的版本，轮到时再替换
+			for (const element of queue) {
+				if (!element.querySelector("svg")) {
+					element.innerHTML = LOADING_HTML;
+				}
+			}
 
-					while (attempts < maxAttempts) {
-						try {
-							const code = element.getAttribute("data-mermaid-code");
+			// 逐张渲染，每张之间让出主线程。一次性渲染整页的图表会形成长达数秒的长任务，
+			// 期间页面无法滚动、点击，也无法换页。渲染失败的图先跳过，
+			// 等这一轮其他的图都渲染完，再隔一会儿重试，不拖住后面的图
+			for (
+				let attempt = 1;
+				attempt <= MAX_RENDER_ATTEMPTS && queue.length > 0;
+				attempt++
+			) {
+				if (attempt > 1) {
+					await sleep(500 * (attempt - 1));
+				}
 
-							if (!code) {
-								break;
-							}
+				const failed = [];
+				for (const [index, element] of queue.entries()) {
+					// 已经开始换页，剩下的图留给新页面（或回到这一页时）再渲染
+					if (isStale()) {
+						return;
+					}
 
-							// 显示加载状态
-							element.innerHTML =
-								'<div class="mermaid-loading">Rendering diagram...</div>';
+					// 图已经不在文档里（比如解密后被替换），跳过
+					if (!element.isConnected) {
+						continue;
+					}
 
-							// 渲染图表
-							const { svg } = await window.mermaid.render(
-								`mermaid-${Date.now()}-${index}-${attempts}`,
-								code,
-							);
+					const code = element.getAttribute("data-mermaid-code");
 
-							element.innerHTML = svg;
+					// 这张图要重新渲染，先销毁它旧的 pan-zoom 实例
+					destroyPanZoom(element.closest(".mermaid-diagram-container"));
 
-							// 添加响应式支持
-							const svgElement = element.querySelector("svg");
-							if (svgElement) {
-								svgElement.setAttribute("width", "100%");
-								svgElement.removeAttribute("height");
-								svgElement.style.maxWidth = "100%";
-								svgElement.style.height = "auto";
-
-								// 强制应用样式
-								if (isDark) {
-									svgElement.style.filter = "brightness(0.9) contrast(1.1)";
-								} else {
-									svgElement.style.filter = "none";
-								}
-							}
-
-							// 渲染成功，跳出重试循环
-							break;
-						} catch (error) {
-							attempts++;
-							console.warn(
-								`Mermaid rendering attempt ${attempts} failed for element ${index}:`,
-								error,
-							);
-
-							if (attempts >= maxAttempts) {
-								console.error(
-									`Failed to render Mermaid diagram after ${maxAttempts} attempts:`,
-									error,
-								);
-								element.innerHTML = `
-									<div class="mermaid-error">
-										<p>Failed to render diagram after ${maxAttempts} attempts.</p>
-										<button onclick="location.reload()" style="margin-top: 8px; padding: 4px 8px; background: var(--primary); color: white; border: none; border-radius: 4px; cursor: pointer;">
-											Retry Page
-										</button>
-									</div>
-								`;
-							} else {
-								// 等待一段时间后重试
-								await new Promise((resolve) =>
-									setTimeout(resolve, 500 * attempts),
-								);
+					// 缓存的 SVG 还在页面上（同一页有两张相同的图）时重新渲染，避免 id 重复
+					const cacheKey = `${theme}\n${code}`;
+					let result = svgCache.get(cacheKey);
+					if (!result || document.getElementById(result.id)) {
+						// 显示加载状态
+						element.innerHTML = LOADING_HTML;
+						result = await renderSvg(code, `${index}-${attempt}`);
+						if (result) {
+							svgCache.set(cacheKey, result);
+							if (svgCache.size > SVG_CACHE_LIMIT) {
+								svgCache.delete(svgCache.keys().next().value);
 							}
 						}
 					}
-				},
-			);
 
-			// 等待所有渲染完成
-			await Promise.all(renderPromises);
+					if (result) {
+						element.innerHTML = result.svg;
+
+						// 添加响应式支持
+						const svgElement = element.querySelector("svg");
+						if (svgElement) {
+							svgElement.setAttribute("width", "100%");
+							svgElement.removeAttribute("height");
+							svgElement.style.maxWidth = "100%";
+							svgElement.style.height = "auto";
+
+							// 强制应用样式
+							svgElement.style.filter = isDark
+								? "brightness(0.9) contrast(1.1)"
+								: "none";
+						}
+
+						element.setAttribute("data-mermaid-theme", theme);
+
+						// 每渲染好一张就初始化它的 pan-zoom，不留到最后一起做
+						initPanZoom();
+					} else {
+						failed.push(element);
+					}
+
+					// 让出主线程，两张图之间的输入、滚动和换页可以先得到处理
+					await sleep(0);
+				}
+				queue = failed;
+			}
+
+			// 重试几次仍然失败的图显示错误提示
+			for (const element of queue) {
+				console.error(
+					`Failed to render Mermaid diagram after ${MAX_RENDER_ATTEMPTS} attempts`,
+				);
+				element.innerHTML = `
+					<div class="mermaid-error">
+						<p>Failed to render diagram after ${MAX_RENDER_ATTEMPTS} attempts.</p>
+						<button onclick="location.reload()" style="margin-top: 8px; padding: 4px 8px; background: var(--primary); color: white; border: none; border-radius: 4px; cursor: pointer;">
+							Retry Page
+						</button>
+					</div>
+				`;
+			}
+
 			retryCount = 0; // 重置重试计数
-
-			// 渲染完成后初始化 pan-zoom
-			initPanZoom();
 		} catch (error) {
 			console.error("Error in renderMermaidDiagrams:", error);
 
@@ -443,27 +533,26 @@
 		});
 	}
 
-	// 销毁所有 pan-zoom 实例
-	function destroyAllPanZoom() {
-		const containers = document.querySelectorAll(
-			".mermaid-diagram-container[data-panzoom-init]",
-		);
-		containers.forEach((container) => {
-			if (container._panZoomInstance) {
-				try {
-					container._panZoomInstance.destroy();
-				} catch (_e) {
-					// 忽略销毁错误
-				}
-				container._panZoomInstance = null;
+	// 销毁一个图表容器的 pan-zoom 实例和控制栏
+	function destroyPanZoom(container) {
+		if (!container?.hasAttribute("data-panzoom-init")) {
+			return;
+		}
+		if (container._panZoomInstance) {
+			try {
+				container._panZoomInstance.destroy();
+			} catch (_e) {
+				// 忽略销毁错误
 			}
-			// 移除控制栏 DOM
-			const controls = container.querySelector(".mermaid-controls");
-			if (controls) {
-				controls.remove();
-			}
-			container.removeAttribute("data-panzoom-init");
-		});
+			container._panZoomInstance = null;
+		}
+		// 移除控制栏 DOM
+		const controls = container.querySelector(".mermaid-controls");
+		if (controls) {
+			controls.remove();
+		}
+		container.removeAttribute("data-panzoom-init");
+		panZoomContainers.delete(container);
 	}
 
 	// 初始化 pan-zoom 功能
@@ -513,6 +602,7 @@
 
 				container._panZoomInstance = panZoomInstance;
 				container.setAttribute("data-panzoom-init", "true");
+				panZoomContainers.add(container);
 
 				// 创建控制栏
 				const controlsDiv = document.createElement("div");
