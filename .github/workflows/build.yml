@@ -43,6 +43,13 @@ jobs:
       - name: Run unit tests
         run: pnpm test:unit
 
+      # functions/ 不在 astro check 的范围里，但引用了 src/utils 下的共享模块（文章设置继承、frontmatter 修改等）
+      - name: Type-check Pages Functions
+        run: pnpm exec tsc -p functions/tsconfig.json --noEmit
+
+      - name: Bundle Pages Functions
+        run: pnpm exec wrangler pages functions build functions --outdir "$RUNNER_TEMP/functions-build"
+
   build:
     strategy:
       matrix:

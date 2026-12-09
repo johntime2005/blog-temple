@@ -129,7 +129,8 @@ async function enableEncryption(slug: string) {
 async function disableEncryption(encryptionId: string, slug: string) {
 	if (
 		!confirm(
-			`确定要删除文章 "${encryptionId}" 的密码吗？用户将无法访问加密内容。`,
+			`确定要删除密码 "${encryptionId}" 吗？\n\n` +
+				"这篇文章会去掉自己的加密设置、改为跟随分类：分类是加密的就仍受保护，否则重新构建后变成公开文章。",
 		)
 	) {
 		return;
@@ -140,27 +141,47 @@ async function disableEncryption(encryptionId: string, slug: string) {
 	successMessage = "";
 
 	try {
-		const response = await fetch("/api/admin/manage-passwords", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				action: "delete",
-				token: getToken(),
-				encryptionId,
-				slug,
-			}),
-		});
+		const send = (force: boolean) =>
+			fetch("/api/admin/manage-passwords", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "delete",
+					token: getToken(),
+					encryptionId,
+					slug,
+					...(force ? { force: true } : {}),
+				}),
+			});
 
-		const data = await response.json();
+		let response = await send(false);
+		let data = await response.json();
+		// 分类共用的密码、没配置 GITHUB_PAT 等情况服务端会先拒绝并说明后果，确认后再删
+		if (
+			!data.success &&
+			typeof data.message === "string" &&
+			data.message.includes("force: true")
+		) {
+			const reason = data.message.replace(/，?请带上 force: true/g, "").trim();
+			if (!confirm(`${reason}\n\n仍要删除吗？`)) {
+				isProcessing = false;
+				return;
+			}
+			response = await send(true);
+			data = await response.json();
+		}
 
 		if (data.success) {
+			// message 只在没有完全做完时出现（例如 frontmatter 没能更新）；
+			// detail 说明删除后这篇文章跟随分类会变成什么样
 			const warn = data.message as string | undefined;
-			successMessage = warn ? `⚠️ ${warn}` : "密码已删除，Git 已更新";
+			const detail = (data.detail as string | undefined) ?? "";
+			successMessage = warn ? `⚠️ ${warn}` : `密码已删除。${detail}`;
 			encryptedPasswords.delete(encryptionId);
 			alert(
 				warn
 					? `⚠️ ${warn}\n\n注意：文章 frontmatter 未能自动更新，站点不会自动重新构建。`
-					: "密码已删除！系统正自动撤销文章的 Git 加密标签，请等待几分钟以重新编译前台页面。",
+					: `密码已删除。${detail}\n\n站点重新构建后生效（约 2-3 分钟）。`,
 			);
 		} else {
 			errorMessage = data.message || "删除失败";

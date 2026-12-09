@@ -46,6 +46,12 @@ async function hmacSha256Hex(secret, message) {
 	return createHmac("sha256", secret).update(message).digest("hex");
 }
 
+// kv-password 文章密钥的派生消息，与 src/utils/post-keys.ts 的 kvPostKeyMessage 保持一致
+// （本脚本用 node 直接运行，不导入 .ts，在这里单独写一份，顺带核对线上的消息格式）
+function kvPostKeyMessage(encryptionId, entryId) {
+	return JSON.stringify(["kv-post/v1", encryptionId, entryId]);
+}
+
 function kvPut(key, value, ttlSeconds) {
 	const ttl = ttlSeconds ? `--ttl ${ttlSeconds}` : "";
 	execSync(
@@ -649,9 +655,32 @@ try {
 		});
 		const data = await res.json();
 		assert.equal(data.success, true);
+		// 密钥绑定 encryptionId，与构建端加密 kv-password 文章的派生方式一致
 		assert.equal(
 			data.token,
-			await hmacSha256Hex(TEST_SECRET, "diary/test-post"),
+			await hmacSha256Hex(
+				TEST_SECRET,
+				kvPostKeyMessage("test-enc-id", "diary/test-post"),
+			),
+		);
+	});
+
+	await test("verify-password：postSlug 填私密清单也换不到清单的密钥", async () => {
+		const res = await fetch(`${BASE}/api/verify-password`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				encryptionId: "test-enc-id",
+				postSlug: MANIFEST_SLUG,
+				password: generatedPassword,
+			}),
+		});
+		const data = await res.json();
+		assert.equal(data.success, true);
+		assert.notEqual(
+			data.token,
+			await hmacSha256Hex(TEST_SECRET, MANIFEST_SLUG),
+			"文章密码换到了私密清单的密钥",
 		);
 	});
 
@@ -739,6 +768,26 @@ try {
 		assert.equal(
 			keyData.key,
 			await hmacSha256Hex(TEST_SECRET, "diary/shared-post"),
+		);
+
+		// EncryptedPostGuard 会带上 encryptionId，换到的是 kv-password 文章的密钥
+		const kvKeyRes = await fetch(`${BASE}/api/auth/key/`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				token: `share:${data.password}`,
+				slug: "diary/shared-post",
+				encryptionId: "shared-enc-id",
+			}),
+		});
+		const kvKeyData = await kvKeyRes.json();
+		assert.equal(kvKeyData.valid, true);
+		assert.equal(
+			kvKeyData.key,
+			await hmacSha256Hex(
+				TEST_SECRET,
+				kvPostKeyMessage("shared-enc-id", "diary/shared-post"),
+			),
 		);
 	});
 

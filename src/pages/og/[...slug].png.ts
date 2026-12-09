@@ -1,8 +1,7 @@
-import type { CollectionEntry } from "astro:content";
-import { getCollection } from "astro:content";
 import * as fs from "node:fs";
 import type { APIContext, GetStaticPaths } from "astro";
 import satori, { type SatoriOptions } from "satori";
+import { getPosts, type PostEntry } from "@/utils/post-collection";
 import { isPostBuilt } from "@/utils/post-visibility";
 import { removeFileExtension } from "@/utils/url-utils";
 
@@ -85,9 +84,7 @@ export const getStaticPaths: GetStaticPaths = async () => {
 	}
 
 	// 与文章页同一口径：没有页面的文章（草稿）不生成 OG 图，否则标题会出现在图片里
-	const publishedPosts = await getCollection("posts", ({ data }) =>
-		isPostBuilt(data, true),
-	);
+	const publishedPosts = await getPosts(({ data }) => isPostBuilt(data, true));
 
 	return publishedPosts.map((post) => {
 		// 将 id 转换为 slug（移除扩展名）以匹配路由参数
@@ -157,7 +154,7 @@ async function fetchNotoSansSCFonts() {
 
 export async function GET({
 	props,
-}: APIContext<{ post: CollectionEntry<"posts"> }>): Promise<Response> {
+}: APIContext<{ post: PostEntry }>): Promise<Response> {
 	if (!siteConfig.generateOgImages || !props?.post) {
 		return new Response(null, { status: 404 });
 	}

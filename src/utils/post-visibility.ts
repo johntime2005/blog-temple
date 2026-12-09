@@ -4,6 +4,11 @@
  * 只依赖 frontmatter 字段，不依赖 astro:content，
  * 构建代码和单元测试（tests/post-visibility.test.mjs）都直接使用它。
  *
+ * 传进来的必须是「生效」的设置：文章没写的项跟随分类（见 post-settings.ts），
+ * 构建代码经 getPosts()（post-collection.ts）取到的 data 就是算好的。
+ * 为防止误传原始 frontmatter，这里一律按「缺省 = 受保护」处理：
+ * 只有明确是 public / public / 未加密的文章才能公开列出，保护字段缺省时按「仅站长」输出。
+ *
  * 规则：
  * - draft: true：生产环境不生成页面（开发环境照常预览）。
  * - visibility: "private"：生成页面，但正文在构建期加密，只有站长登录后能读；
@@ -53,27 +58,27 @@ export function isPostBuilt(
 	return data.draft !== true;
 }
 
-/** 文章能否出现在聚合位置（列表、导航、推荐、RSS、sitemap、搜索索引等） */
+/** 文章能否出现在聚合位置（列表、导航、推荐、RSS、sitemap、搜索索引等）；字段缺省时不能 */
 export function isPubliclyListed(data: PostVisibilityFields): boolean {
 	return (
-		(data.visibility ?? "public") === "public" &&
-		(data.accessLevel ?? "public") === "public" &&
-		data.encrypted !== true
+		data.visibility === "public" &&
+		data.accessLevel === "public" &&
+		data.encrypted === false
 	);
 }
 
 /** 文章页能否被站内搜索（Pagefind）收录 */
 export function isSearchIndexable(data: PostVisibilityFields): boolean {
-	return isPubliclyListed(data) && data.hideFromSearch !== true;
+	return isPubliclyListed(data) && data.hideFromSearch === false;
 }
 
-/** 正文的保护方式，任何「想保护却没配全」的情况都按更严格的方式处理 */
+/** 正文的保护方式，任何「想保护却没配全」的情况（包括字段缺省）都按更严格的方式处理 */
 export function getPostProtection(data: PostVisibilityFields): PostProtection {
 	if (data.encrypted === true && data.encryptionId) return "kv-password";
 	if (
-		data.encrypted === true ||
-		data.visibility === "private" ||
-		(data.accessLevel ?? "public") !== "public"
+		data.encrypted !== false ||
+		(data.visibility !== "public" && data.visibility !== "unlisted") ||
+		data.accessLevel !== "public"
 	) {
 		return "login";
 	}

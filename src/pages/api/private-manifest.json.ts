@@ -15,7 +15,7 @@
  * 宁可不输出，也不用弱密钥加密）。
  */
 
-import { getCollection } from "astro:content";
+import { getPostSettingSources, getPosts } from "@/utils/post-collection";
 import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 import { encryptContent, hmacSha256 } from "@/utils/security";
 import { removeFileExtension } from "@/utils/url-utils";
@@ -26,7 +26,8 @@ export const prerender = true;
 const MANIFEST_SLUG = "system:private-manifest";
 
 export async function GET(): Promise<Response> {
-	const allPosts = await getCollection("posts", ({ data }) =>
+	// 可见性、加密等已按分类算好：继承了私密分类的文章也在这份清单里
+	const allPosts = await getPosts(({ data }) =>
 		isPostBuilt(data, import.meta.env.PROD),
 	);
 
@@ -39,6 +40,8 @@ export async function GET(): Promise<Response> {
 		.map((post) => ({
 			id: post.id,
 			slug: removeFileExtension(post.id),
+			// 后台 API 用文件路径定位文章（entry.id 可能经过 slug 化，与文件名不同）
+			filePath: post.filePath ?? "",
 			data: {
 				title: post.data.title,
 				published: post.data.published.toISOString(),
@@ -49,6 +52,8 @@ export async function GET(): Promise<Response> {
 				accessLevel: post.data.accessLevel,
 				encrypted: !!post.data.encrypted,
 				encryptionId: post.data.encryptionId || "",
+				// 每项设置来自文章自己、分类还是全站默认，后台据此区分「继承的」和「单独设置的」
+				settingSources: getPostSettingSources(post.data),
 			},
 		}));
 

@@ -1,5 +1,6 @@
 import type { CollectionEntry } from "astro:content";
 import type { Category } from "@/types/admin";
+import { getPosts, type PostEntry } from "@/utils/post-collection";
 import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 
 /**
@@ -107,11 +108,9 @@ export async function getPostsByColumn(
 		includeHidden?: boolean;
 		sortBy?: "published" | "updated" | "custom";
 	} = {},
-): Promise<CollectionEntry<"posts">[]> {
-	const { getCollection } = await import("astro:content");
-
+): Promise<PostEntry[]> {
 	// 获取所有文章：栏目页是公开列表，默认只收可公开列出的文章
-	const allPosts = await getCollection("posts", ({ data }) => {
+	const allPosts = await getPosts(({ data }) => {
 		if (options.includeHidden) return true;
 		return isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data);
 	});
@@ -142,10 +141,10 @@ export async function getPostsByColumn(
  * @returns 排序后的文章列表
  */
 function sortColumnPosts(
-	posts: CollectionEntry<"posts">[],
+	posts: PostEntry[],
 	columnId: string,
 	sortBy: "published" | "updated" | "custom" = "published",
-): CollectionEntry<"posts">[] {
+): PostEntry[] {
 	return posts.sort((a, b) => {
 		// 1. 栏目特定排序
 		const aOrder = a.data.columnConfig?.[columnId]?.order;
@@ -202,9 +201,7 @@ export async function getColumnStats(columnId: string): Promise<{
 	draftCount: number;
 	publishedCount: number;
 }> {
-	const { getCollection } = await import("astro:content");
-
-	const allPosts = await getCollection("posts");
+	const allPosts = await getPosts();
 	const columnPosts = allPosts.filter((post) => isPostInColumn(post, columnId));
 
 	const draftCount = columnPosts.filter((post) => post.data.draft).length;

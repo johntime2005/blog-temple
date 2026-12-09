@@ -1,8 +1,8 @@
 ---
-import { getCollection } from "astro:content";
 import UnifiedAdmin from "@components/admin/UnifiedAdmin.svelte";
 import Layout from "@layouts/Layout.astro";
 import { getCategoryConfigFromContent } from "@/config/categoryConfig";
+import { getPostSettingSources, getPosts } from "@/utils/post-collection";
 import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 
 const categoryConfig = await getCategoryConfigFromContent();
@@ -10,8 +10,7 @@ const categoryConfig = await getCategoryConfigFromContent();
 // 本页是公开的静态 HTML，props 会被序列化进页面，任何人都能看到。
 // 所以这里只放可公开列出的文章；私密、加密、unlisted 文章由 UnifiedAdmin
 // 在站长登录后解密 /api/private-manifest.json 补全（分类计数也在那时补上）。
-const allPosts = await getCollection(
-	"posts",
+const allPosts = await getPosts(
 	({ data }) =>
 		isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
 );
@@ -40,10 +39,14 @@ const categoriesWithStats = Object.values(categoryConfig).map((cat) => ({
 
 const postsData = allPosts.map((post) => ({
 	slug: post.id,
+	// 后台 API 用文件路径定位文章（entry.id 可能经过 slug 化，与文件名不同）
+	filePath: post.filePath ?? "",
 	title: post.data.title,
 	published: post.data.published.toISOString(),
 	encrypted: post.data.encrypted || false,
 	encryptionId: post.data.encryptionId || "",
+	// 每项设置来自文章自己、分类还是全站默认（只有可公开列出的文章在这里）
+	settingSources: getPostSettingSources(post.data),
 	category: post.data.category || "",
 	tags: post.data.tags || [],
 }));

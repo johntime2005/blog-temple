@@ -27,14 +27,15 @@ johntime 的个人博客，基于 Firefly 主题（源自 Fuwari）二次开发�
 | `pnpm init-site` | 交互式修改 `siteConfig.json` 和 `profileConfig.ts` 里的站点与个人信息，回车保留原值。不是 `pnpm init`，那是 pnpm 自带的命令 |
 | `pnpm new-post <路径>` | 在 `src/content/posts/` 下新建带 frontmatter 的 `.md`，路径可以带子目录 |
 | `pnpm manage-password` | 管理 KV 中的文章密码，需要 `.env.encryption` 或 `CLOUDFLARE_*` 环境变量 |
+| `pnpm migrate-post-settings` | 预览（加 `--write` 写入）可以删掉的多余文章设置：等于全站默认值、删掉后生效值不变的项（多是 CMS 或导入脚本写进去的），删掉后文章跟随分类。不会删起保护作用的值 |
 
 - 以下文件已入库，但都由脚本生成，`pnpm build` 时会重新生成，不要手改：
   - `src/utils/icon-bundle.ts`：由 `bundle_icons.cjs` 生成（prebuild 阶段）
   - `src/constants/icons.ts`：由 `scripts/generate-icons.js` 生成（也可单独跑 `pnpm icons`）
   - `src/constants/lqips.json`：由 `scripts/generate-lqips.ts` 生成（也可单独跑 `pnpm lqips`）
 - 本地运行 Functions：先 `pnpm build`，再执行 `npx wrangler pages dev dist --kv POST_ENCRYPTION --binding KEY=VALUE …`，完整参数参考 `tests/auth.test.mjs`。
-- CI（`.github/workflows/`）在 Node 22/23 上跑四项检查：`biome ci ./src`、`pnpm astro check`、`pnpm test:unit` 和 `pnpm astro build`（不是完整的 `pnpm build`）。push 到 main 后，CI 还会把文章备份到 KV，并同步公开模板仓库。
-- Biome 和 `astro check` 都只覆盖 `src/`。`functions/` 有独立的 `functions/tsconfig.json`（strict + `@cloudflare/workers-types`），CI 不检查它。
+- CI（`.github/workflows/`）在 Node 22/23 上跑这些检查：`biome ci ./src`、`pnpm astro check`、`pnpm test:unit`、`tsc -p functions/tsconfig.json`、`wrangler pages functions build` 和 `pnpm astro build`（不是完整的 `pnpm build`）。push 到 main 后，CI 还会把文章备份到 KV，并同步公开模板仓库。
+- Biome 和 `astro check` 都只覆盖 `src/`。`functions/` 有独立的 `functions/tsconfig.json`（strict + `@cloudflare/workers-types`），CI 单独做类型检查和打包；它引用的 `src/utils` 共享模块（文章设置、frontmatter 修改、密钥派生）不能依赖 `astro:*`、`import.meta.env` 或路径别名。
 
 ### 测试
 
@@ -49,6 +50,7 @@ pnpm exec tsx --test --test-name-pattern="mirror" tests/oauth-proxy.test.mjs    
 - `tests/post-visibility.test.mjs`：文章可见性规则（`src/utils/post-visibility.ts`）。
 - `tests/oauth-proxy.test.mjs`：直接调用 functions 的处理函数，覆盖 CDN/反向代理和镜像站下的 OAuth 回跳。
 - `tests/cloudflare-pages.test.mjs`：构建后处理（Rocket Loader 豁免、CSP 来源推导），并用真实配置检查 `public/_headers`。
+- `tests/content-contract.test.mjs`：写作工具和构建之间的约定（见「内容」一节）。按 CMS 的实际配置，把 Sveltia 能写出的每种值走一遍「Sveltia 写 → Astro 读 → schema 校验」；核对后台的整篇检查与 schema 一致；检查现有的文章和分类都能通过。
 
 必须通过 tsx 运行：functions 里用的是无扩展名的相对导入，直接 `node --test` 会报 `ERR_MODULE_NOT_FOUND`。
 
@@ -95,6 +97,7 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
 
   GitHub 用户名等于 `GITHUB_OWNER_USERNAME`（未设置时回退到 `GITHUB_OWNER`）的用户就是 admin。
 - `/api/admin/*` 的鉴权只在 `functions/api/admin/_middleware.ts` 做，`/api/admin/login` 除外。各端点从 `context.data.auth` 读取身份，不要在端点里重复校验 token。
+- 管理员身份可以来自 SameSite=Lax 的 cookie，所以写请求要防 CSRF（`functions/_lib/csrf.ts`）：Content-Type 的媒体类型必须正好是 `application/json`，浏览器带的 `Sec-Fetch-Site` 必须是 same-origin。admin 中间件和 `/api/share/create` 都用它；新增凭 cookie 鉴权的写接口也要用。
 - OAuth 流程是 `/auth/login/` → GitHub → `/auth/callback/`：
   - state 用 HMAC 签名，并与 cookie 双重提交校验。
   - GitHub OAuth App 只注册了主站的回调地址。发起登录的域名先经 `ALLOWED_ORIGINS` 白名单校验，再随签名 state 传递，登录完成后跳回该域名。
@@ -102,9 +105,27 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
 - 只有站长会在登录成功页拿到真实的 GitHub token，供 Sveltia CMS 使用。
 - 密码类接口按 IP 限制失败次数：`/api/admin/login`、`/api/auth/login` 是 15 分钟 10 次，`/api/verify-password` 和 `/api/auth/key` 的分享口令共用 15 分钟 20 次，超过后返回 429。计数存在 Cache API 而不是 KV（KV 写入有每日额度），只在单个数据中心内有效，见 `functions/_lib/rate-limit.ts`。
 
+### 文章设置的继承（分类 → 文章）
+
+分类是这一类文章的「总体设置」，文章自己写了就以文章为准。规则只有一份，在 `src/utils/post-settings.ts`（纯函数，构建、Functions、脚本和测试共用）：
+
+- 可继承的设置：`visibility`、`accessLevel`、`encrypted`、`encryptionId`、`hideFromHome`、`hideFromArchive`、`hideFromSearch`、`showInWidget`、`seoNoIndex`、`seoNoFollow`、`comment`、`syncToPublic`。`draft`、`pinned`、`password` 等只看文章自己（`password` 不继承：行内密码会明文写进分类文件；整类共用密码用分类的 `encrypted` + `encryptionId`）。
+- 每一项单独取值：文章写了（不是 null、空白字符串）用文章的；否则用分类（文章的 `category` 与分类 `title` 去掉首尾空白后相等）写的；都没写用 `DEFAULT_POST_SETTINGS`。分类字段名与文章相同，只有首页一项用 `showInHome`（对应文章 `hideFromHome` 取反）。
+- 文章的显式值总是优先，安全相关的也一样：私密分类下写了 `visibility: public` 的文章就是公开的（构建时警告）。反过来，分类不能放宽文章自己明确写下的「仅站长可见」：文章自己写了 `visibility: private` 或非 public 的 `accessLevel` 时，分类的 `encrypted`/`encryptionId` 不会把它变成凭密码可读（`encryptionId` 不生效，结果里的 `ignored` 会说明）；文章只写 `encrypted: true` 不算，没写的 `encryptionId` 照常跟随分类。取值不合法的项按 `STRICTEST_POST_SETTINGS` 处理，不会因为写错变公开。
+- 因此 posts 集合里这些字段**不能有 zod 默认值**（`content.config.ts` 里是 `.nullish()`，空字符串当作没写），否则「没写」和「写了默认值」无法区分。生效值由 `src/utils/post-collection.ts` 的 `getPosts()` 算好：它返回 entry 的浅拷贝，`data` 中这些字段一定有值，`render()` 照常可用。
+- **`src/` 里只有 `post-collection.ts` 能直接读 posts 集合**，其余地方一律用 `getPosts()` 或基于它的 `getSortedPosts()` 等。直接读到的原始数据里没写的项是 undefined，私密分类下的文章会被当成公开文章。`src/integrations/post-access-guard.mjs` 在每次 dev/build 开始时检查这一点，违反就报错（Pages 不看 CI 结果，所以放在构建里）；`tests/post-collection-guard.test.mjs` 复用同一检查。
+- 构建时还会：分类标题重复时直接失败（构建、后台 API、公开同步读文件的顺序不同，不能「取第一个」）；分类 schema 是严格模式，写错字段名（例如分类上写 `hideFromHome`）直接失败；对引用了不存在分类的文章、比分类更公开的文章、不生效的密码给出警告。
+- 继承只发生在构建期，只读 `src/content/categories/**/*.md`，不读 KV 的 `config:categories`。
+- **分类被删除或改名后，跟随它的文章会退回全站默认值（公开）**，构建只会警告「引用的分类没有对应的分类文件」。所以 Sveltia 的分类集合关掉了删除（`delete: false`），标题字段的提示写明了改名的后果；后台 API 对带保护设置的分类改名、删除要求 `confirm: true`。在 Sveltia 里改名、在 git 里直接删改分类文件仍然拦不住，要靠分类保护的内容，最好在文章里也写上保护设置（迁移脚本不会删这些值）。
+- 管理入口：
+  - 快速管理：`/api/admin/categories` 的 update 只改请求里出现的字段（null 删掉分类上的这一项），后台每次只发改动的字段。带保护设置（私密、非公开访问级别、加密）的分类，改名或删除要带 `confirm: true`，否则返回 409：文章按名称引用分类，改名或删除后它们会变成公开。
+  - 精细管理：`/api/admin/posts` 的 `get-settings` 返回文章自己覆盖的项、分类给的默认值、生效值和每项来源；`set-settings` / `batch-set-settings` 修改设置，值为 null 表示删掉文章里的这一项、改为跟随分类，返回里说明保护方式是否因此变宽松。
+  - 写仓库都经 `src/utils/frontmatter-edit.ts`（只改目标字段，改完复核，改不安全就拒绝）和 `functions/_lib/github-commit.ts`（一次请求一个 commit；读写之间分支有了新提交返回 409）。
+- Sveltia CMS 0.176 的布尔开关没有「未设置」状态，所以可继承的布尔项在 CMS 里是只有「是 / 否」两个选项的下拉框，不选就不写入；选过之后在 CMS 里改不回「跟随分类」，要删掉文件里的那一行，或用 `/api/admin/posts` 的 `set-settings` 把它设成 null（后台还没有对应的界面）。`omit_empty_optional_fields` 必须写在 `output:` 下面才生效。
+
 ### 文章可见性与加密
 
-规则都在 `src/utils/post-visibility.ts`（纯函数，不依赖 `astro:content`）。所有枚举文章的地方都用它，不要再各写一套判断：
+规则都在 `src/utils/post-visibility.ts`（纯函数，不依赖 `astro:content`）。所有枚举文章的地方都用它，不要再各写一套判断。传进去的必须是 `getPosts()` 算好的生效设置；字段缺省时这些函数一律按受保护处理（不列出、仅站长），防止误传原始数据时变公开：
 
 - `isPostBuilt()`：生产环境只有 `draft: true` 不生成页面，`visibility: private` 也照常生成（正文加密）。
 - `isPubliclyListed()`：`visibility` 为 private/unlisted、`accessLevel` 非 public、`encrypted: true` 的文章不能出现在任何"聚合位置"，也就是任何会把文章标题或链接带到别的页面上的地方：
@@ -114,7 +135,7 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
   - `/admin/` 静态页：传给 `client:load` 组件的 props 会序列化进公开 HTML。
 
   新增这类列表时必须先过它。
-- `getPostProtection()` 决定文章页怎么输出正文。保护没配全时，一律按更严格的方式处理，绝不退回明文：
+- `getPostProtection()` 决定文章页怎么输出正文。保护没配全时，一律按更严格的方式处理，绝不退回明文。下表的条件都指生效值（含继承自分类的）：
 
   | 条件（按优先级） | 方式 | 谁能解锁 |
   |---|---|---|
@@ -129,12 +150,14 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
 
 `kv-password` 和 `login` 两种方式的处理分为下面四步，构建端、Functions 和客户端三方的密钥派生方式必须保持一致：
 
-1. **构建期加密**（`src/pages/posts/[...slug].astro`）：先用 `marked` 把正文渲染成 HTML，再用 `hmacSha256(SITE_SECRET || GITHUB_CLIENT_SECRET, entry.id)` 作密钥做 AES 加密（`src/utils/security.ts`），密文嵌进公开 HTML。
+1. **构建期加密**（`src/pages/posts/[...slug].astro`）：先用 `marked` 把正文渲染成 HTML，再派生密钥做 AES 加密（`src/utils/security.ts`），密文嵌进公开 HTML。主密钥是 `SITE_SECRET || GITHUB_CLIENT_SECRET`：
+   - `login` 文章：`hmacSha256(主密钥, entry.id)`；
+   - `kv-password` 文章：`hmacSha256(主密钥, kvPostKeyMessage(encryptionId, entry.id))`（`src/utils/post-keys.ts`，即 `["kv-post/v1", encryptionId, entry.id]` 的 JSON）。与 `login` 文章和私密清单分属不同的域，凭某个 `encryptionId` 的密码只能换到用这个 `encryptionId` 的文章的密钥。
    - 这条路径不经过 remark/rehype 插件链，所以 KaTeX、Mermaid、callout 和自定义指令在这两种文章里都不生效（`inline-password` 走正常管线，不受影响）。
    - 构建时读不到主密钥，就干脆不输出密文。这是有意的设计，不要改成回退到硬编码密钥。Cloudflare 上这个 secret 必须同时勾选 Build 和 Runtime。
 2. **运行时下发密钥**：Functions 用同样的方式派生密钥。
-   - `functions/api/verify-password.ts` 处理文章密码和分享口令。密码以 `encryptionId` 为键存在 KV，用 `pnpm manage-password` 或后台管理。
-   - `functions/api/auth/key.ts` 处理站长 session 和 `share:` 分享口令。Functions 读不到文章的权限设置，所以身份验证这条路只放行站长，members-only 对普通登录用户也不开放。`AccessGuard` 只发送登录 token，没有输入口令的地方，所以分享口令实际上只对 `kv-password` 文章有用。
+   - `functions/api/verify-password.ts` 处理文章密码和分享口令。密码以 `encryptionId` 为键存在 KV，用 `pnpm manage-password` 或后台管理。密码正确时只派生刚验证过的那个 `encryptionId` 下的 kv 密钥；成功不会清零失败计数。
+   - `functions/api/auth/key.ts` 处理站长 session 和 `share:` 分享口令。请求带 `encryptionId` 时按 kv 域派生（`EncryptedPostGuard` 会带），不带时派生 `hmacSha256(主密钥, slug)`（`AccessGuard` 和私密清单）。Functions 读不到文章的权限设置，所以身份验证这条路只放行站长，members-only 对普通登录用户也不开放。`AccessGuard` 只发送登录 token，没有输入口令的地方，所以分享口令实际上只对 `kv-password` 文章有用。
 3. **客户端解密**：`EncryptedPostGuard.svelte`、`AccessGuard.svelte` 和 `PrivatePostList.svelte` 拿到密钥后在浏览器本地解密。
 4. **私密文章清单**：`/api/private-manifest.json` 收录生成了页面但不能公开列出的全部文章（private、unlisted、加密、非公开访问级别），在构建期加密，密钥是 `hmacSha256(主密钥, "system:private-manifest")`。站长登录后，首页的 `PrivatePostList` 和后台的 `UnifiedAdmin` 解密它来补全列表，后台的分类计数也是在这时补上的。
 
@@ -147,14 +170,19 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
   - 因此公告、友链、资料、站点、导航栏和分类这几类配置，都要同时考虑静态值和 KV 覆盖两条路径。
 - 增删改文章有两个入口，都直接改 GitHub 仓库：
   - 后台 `functions/api/admin/posts.ts`：通过 GitHub Contents API 提交（`functions/_lib/github.ts`，使用 `GITHUB_PAT`），可以顺带调用 `DEPLOY_HOOK_URL` 触发重新部署。
-  - Sveltia CMS（`/admin/cms/`，版本号钉在 `src/pages/admin/cms/index.astro`）：它读取的 `/admin/config.yml` 由 `src/pages/admin/config.yml.ts` 在构建期按文章目录生成。
+  - Sveltia CMS（`/admin/cms/`，版本号钉在 `src/pages/admin/cms/index.astro`）：它读取的 `/admin/config.yml` 由 `src/pages/admin/config.yml.ts` 在构建期按文章目录生成。字段定义在 `src/utils/cms-config.ts`，这个文件不依赖 `astro:*`，测试会直接调用它。
 
 ### 内容
 
 - 内容集合定义在 `src/content.config.ts`（不是 `src/content/config.ts`），frontmatter 以这里的 zod schema 为准：
   - `posts`：`src/content/posts/**/*.{md,mdx}`；
   - `spec`：about、friends、guestbook 页的正文；
-  - `categories`：分类元数据，含 `showInHome`、`syncToPublic`、`encrypted` 等开关。
+  - `categories`：分类元数据，以及该分类下文章的默认设置（见「文章设置的继承」），严格模式，不认识的字段直接报错。
+- 只要有一篇文章的 frontmatter 不合规，整站构建就会失败（Pages 上仍是上一次成功的版本，新文章发不出去）。所以写作工具写出的正常值，schema 都要能接受：
+  - 没填的可选字段按没写处理（用默认值）。Sveltia 会把它们存成空字符串，只写了 `key:` 的则是 null。
+  - 标题、描述、作者这类文字字段，读出来是日期或数字时转回文字。原因是两边的 YAML 版本不同：Sveltia 按 YAML 1.2 写文件，`2024-01-01` 这样的字符串不加引号；Astro 用 js-yaml（YAML 1.1）读，会把它读成日期。
+  - 以下字段不放宽，写错照样构建失败：`draft`、`password`、文章的 `category`、分类的 `title`、`encryptionId`。Functions 和同步脚本按原样读取这些字段，构建端转换了两边就会对不上。日期样式的分类名由 CMS 的 `pattern` 和后台 API 拦下。
+- 这套规则分别写在三处：schema（`src/content.config.ts`）、CMS 字段（`src/utils/cms-config.ts`）、后台的整篇检查（`functions/_lib/content-files.ts` 的 `validateWholeFrontmatter`）。改其中一处要三处一起改，`tests/content-contract.test.mjs` 会核对三者是否一致。`content.config.ts` 不能 import 共享的规则，因为 Astro 只按这个文件的文本判断内容缓存是否失效。
 - 文章 URL（`/posts/<entry.id>/`）和加密密钥都由 `entry.id` 决定。`entry.id` 来自文件相对 `src/content/posts/` 的路径，例如 `diary/2024-01-01-日记`。所以子目录会出现在 URL 里，移动或重命名文件会同时改变 URL 和密钥。
 - `src/content/posts/diary` 是一个 git submodule，指向私有仓库 `blog-diary-private`，本地通常没有检出（`git submodule status` 显示 `-`）。构建不依赖它，不要在里面新建文件，CMS 也会排除这个目录。
 - Markdown 管线：`src/plugins/` 下的 remark/rehype 插件在 `astro.config.mjs` 的 `markdown` 段注册，注册顺序会影响结果。代码块由 Expressive Code 渲染，配置在 `src/config/expressiveCodeConfig.ts`。
@@ -188,4 +216,6 @@ GITHUB_CLIENT_SECRET=firefly-test-secret pnpm build && pnpm test:auth
 - 路径别名：`@/*`、`@components/*`、`@utils/*`、`@i18n/*`、`@layouts/*`、`@constants/*`、`@assets/*`。
 - 提交信息用 Conventional Commits 前缀（`feat(auth): …`、`fix: …`、`chore(build): …`），描述以中文为主。
 - `dist-public/` 是本地运行 `scripts/sync-public.js` 时的默认输出目录（公开模板仓库的整仓副本），已在 `.gitignore` 中，不是源码。
-- 真正的公开同步由 `.github/workflows/sync-public.yml` 完成：push 到 main 后，把项目和 `syncToPublic: true` 分类下的文章同步到公开模板仓库 `johntime2005/blog-temple`。
+- 真正的公开同步由 `.github/workflows/sync-public.yml` 完成：push 到 main 后，用 `pnpm exec tsx scripts/sync-public.js` 把项目和文章同步到公开模板仓库 `johntime2005/blog-temple`。
+  - 文章按生效的 `syncToPublic` 挑选（文章自己写了用文章的，没写跟随分类），但草稿、不公开列出的、任何受保护的（含行内密码）一律不同步，因为同步的是 Markdown 原文。分类文件只看分类自己的 `syncToPublic`。
+  - 公开仓库里的 `src/content/posts`、`src/content/categories` 每次先清空再写入，不再符合条件的文章会被删掉（git 历史里仍有旧版本）。分类文件解析失败或标题重复时同步中止。

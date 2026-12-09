@@ -42,14 +42,15 @@ if (!fs.existsSync(dirPath)) {
 	fs.mkdirSync(dirPath, { recursive: true });
 }
 
+// 标题用 JSON 双引号（也是合法的 YAML）：不加引号的话，带冒号的标题会让 YAML 解析失败
 const content = `---
-title: ${args[0]}
+title: ${JSON.stringify(args[0])}
 published: ${getDate()}
 description: ''
 image: ''
 tags: []
 category: ''
-draft: false 
+draft: false
 lang: ''
 ---
 `;

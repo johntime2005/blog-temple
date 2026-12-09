@@ -46,7 +46,8 @@ jobs:
           SYNC_OUTPUT_DIR: ${{ github.workspace }}/public-repo
         run: |
           cd private-repo
-          node scripts/sync-public.js
+          # 脚本引用了 src/ 下的 TypeScript 模块（文章设置继承规则），用 tsx 运行
+          pnpm exec tsx scripts/sync-public.js
 
       - name: Commit and Push to Public Repo
         run: |

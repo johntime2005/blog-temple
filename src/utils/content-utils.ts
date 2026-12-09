@@ -3,36 +3,27 @@ import I18nKey from "@i18n/i18nKey";
 import { i18n } from "@i18n/translation";
 import { getCategoryUrl } from "@utils/url-utils";
 import {
+	getPosts,
+	type PostData,
+	type PostEntry,
+} from "@/utils/post-collection";
+import {
 	findListedNeighbors,
 	isPostBuilt,
 	isPubliclyListed,
 } from "@/utils/post-visibility";
 
 /**
- * 获取所有类别配置的映射
- */
-async function getCategoryConfigMap(): Promise<
-	Map<string, CollectionEntry<"categories">["data"]>
-> {
-	const categories = await getCollection("categories");
-	const map = new Map<string, CollectionEntry<"categories">["data"]>();
-	for (const cat of categories) {
-		map.set(cat.data.title, cat.data);
-	}
-	return map;
-}
-
-/**
- * 检查文章是否应该被显示
+ * 检查文章是否应该被显示。
+ * post 必须来自 getPosts()（或基于它的 getSortedPosts() 等）：hideFromHome 等设置
+ * 已经按分类算好（分类的 showInHome 就体现在 hideFromHome 里），这里只看生效值。
  * @param post 文章对象
  * @param context 上下文：home | archive | search | widget | detail
- * @param categoriesMap 类别配置映射 (可选，如果不提供则默认显示类别)
  * @returns 是否显示
  */
 export function shouldShowPost(
-	post: CollectionEntry<"posts">,
+	post: PostEntry,
 	context: "home" | "archive" | "search" | "widget" | "detail" = "detail",
-	categoriesMap?: Map<string, CollectionEntry<"categories">["data"]>,
 ): boolean {
 	const { data } = post;
 
@@ -50,21 +41,8 @@ export function shouldShowPost(
 	// 根据上下文过滤
 	switch (context) {
 		case "home":
-			// 首页过滤：检查 hideFromHome 标志和类别配置
-			if (data.hideFromHome) return false;
-
-			// 检查类别是否应该在主页显示
-			if (data.category && categoriesMap) {
-				const catConfig = categoriesMap.get(data.category);
-				if (catConfig && catConfig.showInHome === false) {
-					return false;
-				}
-				// 如果没有找到类别配置，默认显示
-			}
-			// 旧逻辑兼容：如果没有 categoriesMap，暂时允许显示（或者应该去查？但这里是同步的）
-			// 建议调用者总是提供 categoriesMap
-
-			return true;
+			// 文章没单独设置时，hideFromHome 来自分类的 showInHome（取反）
+			return !data.hideFromHome;
 		case "archive":
 			return !data.hideFromArchive;
 		case "search":
@@ -79,8 +57,8 @@ export function shouldShowPost(
 }
 
 // // Retrieve posts and sort them by publication date
-async function getRawSortedPosts(): Promise<CollectionEntry<"posts">[]> {
-	const allBlogPosts = await getCollection("posts", ({ data }) =>
+async function getRawSortedPosts(): Promise<PostEntry[]> {
+	const allBlogPosts = await getPosts(({ data }) =>
 		isPostBuilt(data, import.meta.env.PROD),
 	);
 
@@ -111,7 +89,7 @@ async function getRawSortedPosts(): Promise<CollectionEntry<"posts">[]> {
 	return sorted;
 }
 
-export async function getSortedPosts(): Promise<CollectionEntry<"posts">[]> {
+export async function getSortedPosts(): Promise<PostEntry[]> {
 	const sorted = await getRawSortedPosts();
 
 	// 上一篇/下一篇只链接可公开列出的文章，避免在公开页面上泄漏隐藏文章的标题和地址
@@ -132,18 +110,15 @@ export async function getSortedPosts(): Promise<CollectionEntry<"posts">[]> {
 /**
  * 获取首页显示的文章列表
  */
-export async function getHomePagePosts(): Promise<CollectionEntry<"posts">[]> {
+export async function getHomePagePosts(): Promise<PostEntry[]> {
 	const sorted = await getSortedPosts();
-	const categoriesMap = await getCategoryConfigMap();
-	return sorted.filter((post) => shouldShowPost(post, "home", categoriesMap));
+	return sorted.filter((post) => shouldShowPost(post, "home"));
 }
 
 /**
  * 获取归档页显示的文章列表
  */
-export async function getArchivePagePosts(): Promise<
-	CollectionEntry<"posts">[]
-> {
+export async function getArchivePagePosts(): Promise<PostEntry[]> {
 	const sorted = await getSortedPosts();
 	return sorted.filter((post) => shouldShowPost(post, "archive"));
 }
@@ -151,9 +126,7 @@ export async function getArchivePagePosts(): Promise<
 /**
  * 获取搜索结果显示的文章列表
  */
-export async function getSearchablePosts(): Promise<
-	CollectionEntry<"posts">[]
-> {
+export async function getSearchablePosts(): Promise<PostEntry[]> {
 	const sorted = await getSortedPosts();
 	return sorted.filter((post) => shouldShowPost(post, "search"));
 }
@@ -161,7 +134,7 @@ export async function getSearchablePosts(): Promise<
 /**
  * 获取侧边栏组件显示的文章列表
  */
-export async function getWidgetPosts(): Promise<CollectionEntry<"posts">[]> {
+export async function getWidgetPosts(): Promise<PostEntry[]> {
 	const sorted = await getSortedPosts();
 	return sorted.filter((post) => shouldShowPost(post, "widget"));
 }
@@ -169,15 +142,13 @@ export async function getWidgetPosts(): Promise<CollectionEntry<"posts">[]> {
 /**
  * 获取推荐文章（featuredLevel > 0）
  */
-export async function getFeaturedPosts(
-	minLevel = 1,
-): Promise<CollectionEntry<"posts">[]> {
+export async function getFeaturedPosts(minLevel = 1): Promise<PostEntry[]> {
 	const posts = await getWidgetPosts();
 	return posts.filter((post) => (post.data.featuredLevel || 0) >= minLevel);
 }
 export type PostForList = {
 	id: string;
-	data: CollectionEntry<"posts">["data"];
+	data: PostData;
 };
 export async function getSortedPostsList(): Promise<PostForList[]> {
 	const sortedFullPosts = await getRawSortedPosts();
@@ -208,8 +179,7 @@ export type Tag = {
 
 export async function getTagList(): Promise<Tag[]> {
 	// 只统计可公开列出的文章，隐藏文章的标签不应出现在公开的标签列表里
-	const allBlogPosts = await getCollection<"posts">(
-		"posts",
+	const allBlogPosts = await getPosts(
 		({ data }) =>
 			isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
 	);
@@ -238,8 +208,7 @@ export type Category = {
 
 export async function getCategoryList(): Promise<Category[]> {
 	// 只统计可公开列出的文章：计数要与归档页实际能看到的文章一致，也不暴露隐藏文章的分类
-	const allBlogPosts = await getCollection<"posts">(
-		"posts",
+	const allBlogPosts = await getPosts(
 		({ data }) =>
 			isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
 	);
@@ -298,9 +267,11 @@ export type CategoryWithConfig = {
  * 获取分类列表（包含配置信息和文章统计）
  */
 export async function getCategoriesWithConfig(): Promise<CategoryWithConfig[]> {
-	const allBlogPosts = await getCollection<"posts">("posts", ({ data }) => {
-		return import.meta.env.PROD ? data.draft !== true : true;
-	});
+	// 与 getCategoryList() 同一口径：只数可公开列出的文章，不暴露私密文章的数量
+	const allBlogPosts = await getPosts(
+		({ data }) =>
+			isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
+	);
 
 	const categoryEntries = await getCollection("categories");
 
@@ -420,10 +391,10 @@ function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
  * - categoryBonus (0 or 10): 同分类加 10 分
  */
 export async function getRelatedPosts(
-	currentPost: CollectionEntry<"posts">,
+	currentPost: PostEntry,
 	maxCount = 5,
 ): Promise<PostForList[]> {
-	const allPosts = await getCollection<"posts">("posts", ({ data }) =>
+	const allPosts = await getPosts(({ data }) =>
 		isPostBuilt(data, import.meta.env.PROD),
 	);
 

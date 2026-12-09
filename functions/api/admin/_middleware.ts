@@ -13,9 +13,11 @@
  * 端点如需当前身份，从 context.data.auth 读取（AuthInfo）。
  */
 
+import { crossSiteWriteRejection } from "../../_lib/csrf";
 import type { Env } from "../../_lib/env";
 import {
 	corsPreflightResponse,
+	error,
 	serverError,
 	unauthorized,
 	withCors,
@@ -43,6 +45,13 @@ async function extractBodyToken(request: Request): Promise<string | undefined> {
 const middleware: PagesFunction<Env> = async (context) => {
 	if (context.request.method === "OPTIONS") {
 		return corsPreflightResponse();
+	}
+
+	// CSRF：写操作只接受 application/json，并拒绝浏览器标明来自其他站点的请求
+	// （否则同站子域的页面就能借登录 cookie 把整个分类改成公开，见 _lib/csrf.ts）
+	const rejection = crossSiteWriteRejection(context.request);
+	if (rejection) {
+		return withCors(error(rejection.message, rejection.status));
 	}
 
 	try {

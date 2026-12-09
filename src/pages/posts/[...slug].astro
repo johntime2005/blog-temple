@@ -33,6 +33,7 @@ import { profileConfig } from "@/config/profileConfig";
 import { siteConfig } from "@/config/siteConfig";
 import { formatDateToYYYYMMDD } from "@/utils/date-utils";
 import { getApiUrlList, processCoverImageSync } from "@/utils/image-utils";
+import { kvPostKeyMessage } from "@/utils/post-keys";
 import {
 	getPostProtection,
 	isPubliclyListed,
@@ -69,21 +70,25 @@ const { Content, headings } = await render(entry);
 const { remarkPluginFrontmatter } = await render(entry);
 
 // Encryption Logic
-// 正文保护方式由 post-visibility.ts 统一判定。
+// 正文保护方式由 post-visibility.ts 统一判定，entry.data 里的可见性、加密等
+// 已由 getPosts() 按分类算好（文章没单独设置的项跟随分类）。
 // visibility: private，以及想保护却没配全的情况（encrypted 缺 encryptionId、
 // accessLevel: restricted）一律按 "login" 处理：宁可只有站长能看，也不明文发布。
+// encrypted 缺 encryptionId 的警告由 post-collection.ts 在构建时统一给出。
 const protection = getPostProtection(entry.data);
 const searchable = isSearchIndexable(entry.data);
 let encryptedContent = "";
 
-if (entry.data.encrypted === true && !entry.data.encryptionId) {
-	console.warn(
-		`[加密文章] ${entry.id} 设置了 encrypted: true 但缺少 encryptionId，` +
-			"无法用密码解锁，已改为仅站长登录或分享链接可读。",
-	);
-}
-
 if (protection === "kv-password" || protection === "login") {
+	// 受保护文章的 id 不能以 "[" 开头：kv-password 文章的派生消息（kvPostKeyMessage）是以 "["
+	// 开头的 JSON 数组，login 文章直接用 entry.id 派生，两者一旦相同，知道某个文章密码的人
+	// 就能经 /api/verify-password 换到这篇站长专属文章的密钥。
+	if (entry.id.startsWith("[")) {
+		throw new Error(
+			`[加密文章] ${entry.id}：受保护文章的 id 不能以 "[" 开头，请修改 frontmatter 中的 slug。`,
+		);
+	}
+
 	// ⚠️ 这里绝不能再退回到硬编码的默认密钥。
 	// 密文会原样嵌进公开可访问的 HTML，一旦用众所周知的常量派生密钥，
 	// 任何人都能直接解出私密日记正文（等同于明文发布）。
@@ -95,9 +100,18 @@ if (protection === "kv-password" || protection === "login") {
 		import.meta.env.SITE_SECRET || import.meta.env.GITHUB_CLIENT_SECRET || "";
 
 	if (SITE_SECRET) {
-		// 派生密钥使用 entry.id（例如 diary/2024-01-01-日记），
-		// 运行时 /api/verify-password 与 /api/auth/key 必须用同一个值派生，否则解不开。
-		const key = await hmacSha256(SITE_SECRET, entry.id);
+		// 派生密钥（见 src/utils/post-keys.ts），运行时 /api/verify-password 与 /api/auth/key
+		// 必须用同样的方式派生，否则解不开：
+		// - kv-password：hmacSha256(主密钥, kvPostKeyMessage(encryptionId, entry.id))。
+		//   密钥绑定 encryptionId，一个文章密码只能解开 encryptionId 相同的文章；
+		//   encryptionId 是按分类算好的生效值，可能继承自分类。
+		// - login：hmacSha256(主密钥, entry.id)（例如 diary/2024-01-01-日记），只有站长登录能换到。
+		const key = await hmacSha256(
+			SITE_SECRET,
+			protection === "kv-password"
+				? kvPostKeyMessage(entry.data.encryptionId, entry.id)
+				: entry.id,
+		);
 
 		// Render content to HTML string (Standard Markdown only)
 		const htmlContent = await marked.parse(entry.body || "");

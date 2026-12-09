@@ -35,6 +35,7 @@ import {
 } from "./src/config";
 import I18nKey from "./src/i18n/i18nKey";
 import { cloudflarePages } from "./src/integrations/cloudflare-pages.mjs";
+import { postAccessGuard } from "./src/integrations/post-access-guard.mjs";
 import { collectCspSources } from "./src/integrations/csp.mjs";
 import { i18n } from "./src/i18n/translation";
 import { GithubCardComponent } from "./src/plugins/rehype-component-github-card.mjs";
@@ -142,6 +143,8 @@ export default defineConfig({
 	// Astro 7 已移除 rustCompiler / queuedRendering 实验标志：
 	// Rust 编译器成为唯一编译器，队列渲染成为默认行为。
 	integrations: [
+		// 必须在最前：构建开始时检查没有代码绕过 getPosts() 读取文章（见 post-access-guard.mjs）
+		postAccessGuard(),
 		swup({
 			theme: false,
 			animationClass: "transition-swup-", // see https://swup.js.org/options/#animationselector

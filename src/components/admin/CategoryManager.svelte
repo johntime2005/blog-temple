@@ -22,6 +22,29 @@ interface Props {
 	categories: CategoryInfo[];
 }
 
+type ToggleField = "showInHome" | "showInNavbar" | "syncToPublic" | "encrypted";
+
+/**
+ * 编辑表单能改的字段。服务端（functions/api/admin/categories.ts）只改请求里出现的字段，
+ * 所以保存时只发改过的：页面上的分类数据是上次部署时的静态快照，把整个对象发回去，
+ * 会把之后在 CMS 或别处改过的值悄悄改回旧值。
+ */
+const EDITABLE_FIELDS = [
+	"name",
+	"description",
+	"icon",
+	"color",
+	"order",
+	"customLink",
+	"showInHome",
+	"showInNavbar",
+	"syncToPublic",
+	"encrypted",
+] as const;
+
+/** 可以留空的文本字段：清空时发 null，删掉分类文件里的这一项（构建时用默认值） */
+const CLEARABLE_FIELDS = new Set<string>(["icon", "color", "customLink"]);
+
 let { categories }: Props = $props();
 
 // Category state
@@ -88,12 +111,35 @@ async function apiCall(
 	payload: Record<string, unknown> = {},
 ): Promise<{ success: boolean; message?: string; data?: unknown }> {
 	try {
-		const response = await fetch("/api/admin/categories", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ action, token: getToken(), ...payload }),
-		});
-		return await response.json();
+		const send = (extra: Record<string, unknown> = {}) =>
+			fetch("/api/admin/categories", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action,
+					token: getToken(),
+					...payload,
+					...extra,
+				}),
+			});
+		let response = await send();
+		let result = await response.json();
+		// 改名、删除带保护设置的分类时服务端要求确认：跟随这个分类的文章会变成公开的
+		if (
+			response.status === 409 &&
+			typeof result.message === "string" &&
+			result.message.includes("confirm: true")
+		) {
+			const reason = result.message
+				.replace(/；?确认要这样做请带上 confirm: true。?$/, "")
+				.trim();
+			if (!window.confirm(`${reason}\n\n仍要继续吗？`)) {
+				return { success: false, message: "已取消" };
+			}
+			response = await send({ confirm: true });
+			result = await response.json();
+		}
+		return result;
 	} catch {
 		return {
 			success: false,
@@ -116,18 +162,62 @@ function cancelEditing() {
 	editDraft = null;
 }
 
+/** 文本字段没填时可能是 undefined，也可能是空串，两者视为相同 */
+function isSameValue(a: unknown, b: unknown): boolean {
+	return (a ?? "") === (b ?? "");
+}
+
+/** 编辑后与编辑前不同的字段，就是要发给服务端的补丁 */
+function getChangedFields(
+	original: CategoryInfo,
+	draft: CategoryInfo,
+): Record<string, unknown> {
+	const changes: Record<string, unknown> = {};
+	for (const field of EDITABLE_FIELDS) {
+		const value = draft[field];
+		if (isSameValue(original[field], value)) continue;
+		changes[field] = CLEARABLE_FIELDS.has(field) && !value ? null : value;
+	}
+	return changes;
+}
+
 async function saveCategory() {
 	if (!editDraft) return;
+	const draft = { ...editDraft };
+	const original = localCategories.find((c) => c.id === draft.id);
+	if (!original) {
+		cancelEditing();
+		return;
+	}
+	if (!draft.name.trim()) {
+		showToast("分类名称不能为空", "error");
+		return;
+	}
+	// 数字输入框清空后是 null
+	if (typeof draft.order !== "number" || !Number.isFinite(draft.order)) {
+		showToast("排序必须是数字", "error");
+		return;
+	}
+	const changes = getChangedFields(original, draft);
+	if (Object.keys(changes).length === 0) {
+		showToast("没有修改");
+		cancelEditing();
+		return;
+	}
+
 	isProcessing = true;
+	// 按 slug 定位分类文件：改名后标题对不上，slug 不变
 	const result = await apiCall("update", {
-		categoryId: editDraft.id,
-		category: editDraft,
+		categoryId: original.id,
+		slug: original.slug,
+		category: changes,
 	});
 	if (result.success) {
-		const idx = localCategories.findIndex((c) => c.id === editDraft?.id);
-		if (idx !== -1) localCategories[idx] = { ...editDraft };
+		const idx = localCategories.findIndex((c) => c.id === draft.id);
+		if (idx !== -1) localCategories[idx] = draft;
 		showToast(result.message || "分类已更新");
-		cancelEditing();
+		// 请求期间可能已经切到别的分类编辑，只关掉本分类的编辑状态
+		if (editingId === draft.id) cancelEditing();
 	} else {
 		showToast(result.message || "保存失败，请尝试在 CMS 中编辑", "error");
 	}
@@ -186,29 +276,33 @@ async function deleteCategory(id: string) {
 // ──────────────────────────────────
 // Toggle helpers (quick-save)
 // ──────────────────────────────────
-async function toggleField(
-	category: CategoryInfo,
-	field: "showInHome" | "showInNavbar" | "syncToPublic" | "encrypted",
-) {
-	const updated = { ...category, [field]: !category[field] };
-	const idx = localCategories.findIndex((c) => c.id === category.id);
-	if (idx !== -1) localCategories[idx] = updated;
-
-	// Also update editDraft if we're editing this category
-	if (editDraft && editDraft.id === category.id) {
-		editDraft = { ...editDraft, [field]: !editDraft[field] };
+/** 只改本地某个分类的一项（按 id 重新查找，期间列表可能已经变过） */
+function setLocalField(id: string, field: ToggleField, value: boolean) {
+	const idx = localCategories.findIndex((c) => c.id === id);
+	if (idx !== -1) {
+		localCategories[idx] = { ...localCategories[idx], [field]: value };
 	}
+	if (editDraft && editDraft.id === id) {
+		editDraft = { ...editDraft, [field]: value };
+	}
+}
 
+async function toggleField(category: CategoryInfo, field: ToggleField) {
+	const previous = category[field];
+	const value = !previous;
+	setLocalField(category.id, field, value);
+
+	// 只发这一项：其他字段可能已在 CMS 里改过，页面上的快照不一定是最新的
 	const result = await apiCall("update", {
 		categoryId: category.id,
-		category: updated,
+		slug: category.slug,
+		category: { [field]: value },
 	});
-	if (!result.success) {
-		// Revert on failure
-		if (idx !== -1) localCategories[idx] = category;
-		if (editDraft && editDraft.id === category.id) {
-			editDraft = { ...editDraft, [field]: category[field] };
-		}
+	if (result.success) {
+		showToast(result.message || "已保存");
+	} else {
+		// 失败时只把这一项改回去，不影响期间对其他项的修改
+		setLocalField(category.id, field, previous);
 		showToast(`保存失败：${result.message || "API 不可用"}`, "error");
 	}
 }

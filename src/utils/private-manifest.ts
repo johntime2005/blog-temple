@@ -14,6 +14,8 @@ export const PRIVATE_MANIFEST_SLUG = "system:private-manifest";
 export interface PrivatePostMeta {
 	id: string;
 	slug: string;
+	/** 仓库中的文件路径（src/content/posts/...），后台 API 用它定位文章 */
+	filePath?: string;
 	data: {
 		title: string;
 		published: string;
@@ -24,6 +26,8 @@ export interface PrivatePostMeta {
 		accessLevel?: string;
 		encrypted?: boolean;
 		encryptionId?: string;
+		/** 每项可继承设置的来源：post（文章自己写的）/ category（继承分类）/ default（全站默认） */
+		settingSources?: Record<string, "post" | "category" | "default">;
 	};
 }
 

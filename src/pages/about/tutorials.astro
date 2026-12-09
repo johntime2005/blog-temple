@@ -1,12 +1,11 @@
 ---
-import { getCollection } from "astro:content";
 import PostCard from "@components/PostCard.astro";
 import MainGridLayout from "@layouts/MainGridLayout.astro";
+import { getPosts } from "@/utils/post-collection";
 import { isPostBuilt, isPubliclyListed } from "@/utils/post-visibility";
 
 // 获取所有tutorials目录下的教程文章（公开列表，只收可公开列出的文章）
-const allPosts = await getCollection(
-	"posts",
+const allPosts = await getPosts(
 	({ data }) =>
 		isPostBuilt(data, import.meta.env.PROD) && isPubliclyListed(data),
 );

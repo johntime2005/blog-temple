@@ -31,10 +31,12 @@ onMount(async () => {
 	if (storedToken) {
 		// 如果有临时 Token，验证并获取密钥
 		await fetchAndDecrypt(storedToken, true);
-	} else if (storedKey && encryptedContent) {
-		// Legacy: 直接存储的 Key
-		tryDecrypt(storedKey);
-	} else if (userToken) {
+		return;
+	}
+	// 本地缓存的密钥（输对文章密码后存下的）解不开时（例如文章换了 encryptionId，
+	// 或密钥派生方式升级过），tryDecrypt 会删掉它，接着按没有缓存处理
+	if (storedKey && tryDecrypt(storedKey)) return;
+	if (userToken) {
 		// [NEW] 如果已登录，尝试自动解锁！
 		// 因为 /api/auth/key 也会验证 Owner 身份
 		console.log("Attempting auto-unlock with User Token...");
@@ -42,28 +44,31 @@ onMount(async () => {
 	}
 });
 
-function tryDecrypt(key: string) {
-	if (!encryptedContent) return;
+/** 用密钥解密正文，成功返回 true；解不开就删掉本地缓存的密钥，让读者重新输入密码 */
+function tryDecrypt(key: string): boolean {
+	if (!encryptedContent) return false;
 	try {
 		const content = decryptContent(encryptedContent, key);
 		if (content) {
 			decryptedHtml = content;
 			token = key;
 			isUnlocked = true;
-		} else {
-			throw new Error("Decryption failed");
+			return true;
 		}
-	} catch (e) {
-		localStorage.removeItem(`post-key:${postSlug}`);
+	} catch {
+		// 密钥不对时 crypto-js 可能直接抛出 Malformed UTF-8 data
 	}
+	localStorage.removeItem(`post-key:${postSlug}`);
+	return false;
 }
 
 async function fetchAndDecrypt(authToken: string, _isSession: boolean) {
 	try {
-		// 使用 Auth Token 获取真实密钥
+		// 使用 Auth Token 获取真实密钥。
+		// 本组件只用于 kv-password 文章，密钥绑定 encryptionId，必须一并发送（见 src/utils/post-keys.ts）
 		const res = await fetch("/api/auth/key/", {
 			method: "POST",
-			body: JSON.stringify({ token: authToken, slug: postSlug }),
+			body: JSON.stringify({ token: authToken, slug: postSlug, encryptionId }),
 		});
 
 		if (res.ok) {
@@ -129,8 +134,8 @@ async function handleSubmit(e: Event) {
 			body: JSON.stringify({
 				// encryptionId 用于在 KV 中查密码哈希（post:<encryptionId>:password）
 				encryptionId,
-				// postSlug 就是 entry.id，构建时正是用它派生的加密密钥，
-				// 服务端必须拿它派生才能解得开，两者不可混用。
+				// postSlug 就是 entry.id。服务端用 encryptionId 和它一起派生密钥，
+				// 与构建时一致（见 src/utils/post-keys.ts），两者不可混用。
 				postSlug,
 				password,
 			}),
@@ -143,13 +148,11 @@ async function handleSubmit(e: Event) {
 			if (data.isSession) {
 				// It's a session token (share token). We must fetch the key.
 				await fetchAndDecrypt(data.token, true);
+			} else if (tryDecrypt(data.token)) {
+				// 文章密码：返回的就是解密密钥，解得开才缓存到本地
+				localStorage.setItem(`post-key:${postSlug}`, data.token);
 			} else {
-				// Legacy/Static: It IS the key
-				tryDecrypt(data.token);
-				// Store it (Legacy behavior)
-				if (isUnlocked) {
-					localStorage.setItem(`post-key:${postSlug}`, data.token);
-				}
+				errorMessage = "解密失败，请刷新页面后重试";
 			}
 		} else {
 			errorMessage = data.message || "密码错误，请重试";
